@@ -1,0 +1,350 @@
+import { useMemo, useState } from 'react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from 'recharts';
+import { AlertTriangle, MapPin } from 'lucide-react';
+import { CombinedViewMetrics } from '../lib/analytics';
+import { DisplayUnit, PduId } from '../types/data';
+import { fmtCompact, fmtDec, fmtInt, fmtPct, unitSuffix } from '../lib/format';
+import IndonesiaMap3D from './IndonesiaMap3D';
+
+interface CoverageViewProps {
+  metrics: CombinedViewMetrics;
+  unit: DisplayUnit;
+  onOpenUpload: (pduId?: PduId) => void;
+}
+
+type CoverageFilter = 'all' | 'low' | 'mid' | 'high' | 'anomaly';
+
+export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageViewProps) {
+  const [filter, setFilter] = useState<CoverageFilter>('all');
+  const [selectedProv, setSelectedProv] = useState<string>('all');
+  const suffix = unitSuffix(unit);
+
+  const provinces = useMemo(
+    () => Array.from(new Set(metrics.cities.map((c) => c.provinsi))),
+    [metrics.cities]
+  );
+
+  const filteredCities = useMemo(() => {
+    return metrics.cities
+      .filter((c) => selectedProv === 'all' || c.provinsi === selectedProv)
+      .filter((c) => {
+        const pct = c.coveragePct;
+        if (filter === 'all') return true;
+        if (filter === 'low') return pct !== null && pct < 30;
+        if (filter === 'mid') return pct !== null && pct >= 30 && pct < 65;
+        if (filter === 'high') return pct !== null && pct >= 65 && pct <= 100;
+        if (filter === 'anomaly') return (pct ?? 0) > 100 || pct === null;
+        return true;
+      })
+      .sort((a, b) => (b.coveragePct ?? -1) - (a.coveragePct ?? -1));
+  }, [metrics.cities, filter, selectedProv]);
+
+  const topVolumeCities = useMemo(
+    () =>
+      [...metrics.cities]
+        .sort((a, b) => b.totalPcs - a.totalPcs)
+        .slice(0, 10)
+        .map((c) => ({
+          kota: c.kota.length > 10 ? `${c.kota.slice(0, 9)}…` : c.kota,
+          fullKota: c.kota,
+          value: unit === 'karton' ? c.totalKarton : c.totalPcs,
+        })),
+    [metrics.cities, unit]
+  );
+
+  const stats = useMemo(() => {
+    const withResmi = metrics.cities.filter((c) => c.coveragePct !== null);
+    return {
+      totalKota: metrics.cities.length,
+      high: withResmi.filter((c) => (c.coveragePct ?? 0) >= 65 && (c.coveragePct ?? 0) <= 100).length,
+      mid: withResmi.filter((c) => (c.coveragePct ?? 0) >= 30 && (c.coveragePct ?? 0) < 65).length,
+      low: withResmi.filter((c) => (c.coveragePct ?? 0) < 30).length,
+      anomaly: metrics.cities.filter((c) => (c.coveragePct ?? 0) > 100).length,
+      noResmi: metrics.cities.filter((c) => c.coveragePct === null).length,
+    };
+  }, [metrics.cities]);
+
+  const getTileStyle = (pct: number | null) => {
+    if (pct === null) return { bg: 'bg-[#F1F5F9]', border: 'border-[#CBD5E1]', text: 'text-[#475569]', label: 'Luar Resmi' };
+    if (pct > 100) return { bg: 'bg-[#EFF6FF]', border: 'border-[#3B82F6]', text: 'text-[#1D4ED8]', label: '>100% Cek Master' };
+    if (pct >= 65) return { bg: 'bg-[#E6F4F1]', border: 'border-[#0F766E]', text: 'text-[#0F766E]', label: 'Kuat' };
+    if (pct >= 30) return { bg: 'bg-[#FFFBEB]', border: 'border-[#D97706]', text: 'text-[#B45309]', label: 'Sedang' };
+    return { bg: 'bg-[#FEF2F2]', border: 'border-[#DC2626]', text: 'text-[#B91C1C]', label: 'Rendah' };
+  };
+
+  const getAvailColor = (pct: number | null) => {
+    if (pct === null) return 'bg-[#E2E8E5] text-[#64756D]';
+    if (pct === 0) return 'bg-[#FEE2E2] text-[#B91C1C]';
+    if (pct < 20) return 'bg-[#FFEDD5] text-[#C2410C]';
+    if (pct < 45) return 'bg-[#FEF3C7] text-[#B45309]';
+    if (pct < 70) return 'bg-[#CCFBF1] text-[#0F766E]';
+    return 'bg-[#0F766E] text-white';
+  };
+
+  if (metrics.cities.length === 0) {
+    return (
+      <div className="bg-white rounded-2xl border border-[#E2E8E5] p-12 text-center">
+        <MapPin className="w-8 h-8 text-[#0F766E] mx-auto mb-3" />
+        <h2 className="font-display text-xl font-bold text-[#14261E]">
+          Belum ada data wilayah untuk filter ini
+        </h2>
+        <p className="text-sm text-[#64756D] mt-1 max-w-md mx-auto">
+          Upload file Excel transaksi PDU (Binaya, Bouty, Parama, atau DJS) untuk menampilkan peta infografis cakupan kota dan availability produk.
+        </p>
+        <button
+          type="button"
+          onClick={() => onOpenUpload()}
+          className="mt-5 px-5 py-2.5 rounded-lg bg-[#14261E] text-white text-sm font-semibold hover:bg-[#0F766E] transition-colors cursor-pointer"
+        >
+          Upload Excel Wilayah
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#14261E]">
+            Peta Cakupan & Availability Wilayah
+          </h1>
+          <p className="text-sm text-[#64756D] mt-1">
+            Visualisasi kotak per kota — merah perlu penetrasi, hijau sudah kuat, biru melebihi data resmi
+          </p>
+        </div>
+
+        {/* Interactive Legend/Filter Controls */}
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-[#E2E8E5] rounded-lg">
+          {[
+            { id: 'all', label: `Semua (${stats.totalKota})` },
+            { id: 'low', label: `Rendah (${stats.low})` },
+            { id: 'mid', label: `Sedang (${stats.mid})` },
+            { id: 'high', label: `Kuat (${stats.high})` },
+            { id: 'anomaly', label: `Cek / Luar (${stats.anomaly + stats.noResmi})` },
+          ].map((btn) => (
+            <button
+              key={btn.id}
+              type="button"
+              onClick={() => setFilter(btn.id as CoverageFilter)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                filter === btn.id
+                  ? 'bg-[#14261E] text-white'
+                  : 'text-[#52655C] hover:text-[#14261E]'
+              }`}
+            >
+              {btn.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 3D Extruded Indonesia Distribution Map */}
+      <IndonesiaMap3D
+        cities={metrics.cities}
+        unit={unit}
+        selectedProvince={selectedProv}
+        onSelectProvince={setSelectedProv}
+      />
+
+      {/* Summary Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="bg-white rounded-xl border border-[#E2E8E5] p-4">
+          <p className="text-xs text-[#64756D]">Kota / Kabupaten</p>
+          <p className="font-num text-2xl font-bold text-[#14261E] mt-1">{stats.totalKota}</p>
+        </div>
+        <div className="bg-white rounded-xl border border-[#E2E8E5] p-4">
+          <p className="text-xs text-[#0F766E] font-medium">Penetrasi Kuat (≥65%)</p>
+          <p className="font-num text-2xl font-bold text-[#0F766E] mt-1">{stats.high}</p>
+        </div>
+        <div className="bg-white rounded-xl border border-[#E2E8E5] p-4">
+          <p className="text-xs text-[#DC2626] font-medium">Perlu Garapan (&lt;30%)</p>
+          <p className="font-num text-2xl font-bold text-[#DC2626] mt-1">{stats.low}</p>
+        </div>
+        <div className="bg-white rounded-xl border border-[#E2E8E5] p-4">
+          <p className="text-xs text-[#1D4ED8] font-medium">Melebihi Outlet Resmi</p>
+          <p className="font-num text-2xl font-bold text-[#1D4ED8] mt-1">{stats.anomaly}</p>
+        </div>
+      </div>
+
+      {/* Province Filter */}
+      {provinces.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-[#64756D] mr-1">Provinsi:</span>
+          {['all', ...provinces].map((prov) => (
+            <button
+              key={prov}
+              type="button"
+              onClick={() => setSelectedProv(prov)}
+              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                selectedProv === prov
+                  ? 'bg-[#0F766E] text-white'
+                  : 'bg-white border border-[#E2E8E5] text-[#52655C] hover:text-[#14261E]'
+              }`}
+            >
+              {prov === 'all' ? 'Semua' : prov}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Infographic City Tile Map (NO TABLE!) */}
+      <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
+          <h2 className="font-display text-lg font-bold text-[#14261E]">
+            Grid Cakupan & Availability Produk per Kota
+          </h2>
+          <div className="flex items-center gap-3 text-[11px] text-[#64756D]">
+            <span>KSD = Kapsida</span>
+            <span>·</span>
+            <span>KHS = Kapsida HS</span>
+            <span>·</span>
+            <span>NTS = Nitasan</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+          {filteredCities.map((c) => {
+            const tile = getTileStyle(c.coveragePct);
+            const barWidth = c.coveragePct === null ? 100 : Math.min(100, Math.max(4, c.coveragePct));
+            return (
+              <div
+                key={`${c.pduId}-${c.provinsi}-${c.kota}`}
+                className={`rounded-xl border p-4 ${tile.bg} ${tile.border} flex flex-col justify-between gap-3`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-[#14261E] truncate">{c.kota}</h3>
+                    <p className="text-[11px] text-[#52655C]">{c.provinsi}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className={`font-num text-lg font-bold leading-none ${tile.text}`}>
+                      {c.coveragePct !== null ? fmtPct(c.coveragePct, 0) : '—'}
+                    </p>
+                    <p className={`text-[10px] font-medium mt-0.5 ${tile.text}`}>{tile.label}</p>
+                  </div>
+                </div>
+
+                {/* Progress bar */}
+                <div>
+                  <div className="flex items-center justify-between text-[11px] text-[#334155] mb-1">
+                    <span className="font-num font-semibold">
+                      {c.totalOutlet}
+                      {c.outletResmi > 0 ? ` / ${c.outletResmi} outlet` : ' outlet'}
+                    </span>
+                    <span className="font-num font-semibold">
+                      {unit === 'karton' ? `${fmtDec(c.totalKarton, 1)} Ktn` : `${fmtCompact(c.totalPcs)} PCS`}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/80 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${barWidth}%`,
+                        backgroundColor:
+                          c.coveragePct === null
+                            ? '#64748B'
+                            : c.coveragePct > 100
+                            ? '#1D4ED8'
+                            : c.coveragePct >= 65
+                            ? '#0F766E'
+                            : c.coveragePct >= 30
+                            ? '#D97706'
+                            : '#DC2626',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* 3-SKU Availability Heatmap Micro-blocks */}
+                <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-black/5">
+                  <div className={`rounded-md py-1 px-1.5 text-center ${getAvailColor(c.ksdPct)}`}>
+                    <p className="text-[9px] font-semibold opacity-80">KSD</p>
+                    <p className="font-num text-[11px] font-bold">
+                      {c.ksdPct !== null ? `${fmtDec(c.ksdPct, 0)}%` : `${c.ksdOutlet}`}
+                    </p>
+                  </div>
+                  <div className={`rounded-md py-1 px-1.5 text-center ${getAvailColor(c.khsPct)}`}>
+                    <p className="text-[9px] font-semibold opacity-80">KHS</p>
+                    <p className="font-num text-[11px] font-bold">
+                      {c.khsPct !== null ? `${fmtDec(c.khsPct, 0)}%` : `${c.khsOutlet}`}
+                    </p>
+                  </div>
+                  <div className={`rounded-md py-1 px-1.5 text-center ${getAvailColor(c.ntsPct)}`}>
+                    <p className="text-[9px] font-semibold opacity-80">NTS</p>
+                    <p className="font-num text-[11px] font-bold">
+                      {c.ntsPct !== null ? `${fmtDec(c.ntsPct, 0)}%` : `${c.ntsOutlet}`}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {stats.anomaly > 0 && (
+          <div className="mt-5 pt-4 border-t border-[#EFF3F1] flex items-center gap-2 text-xs text-[#1D4ED8]">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>
+              Kota dengan cakupan &gt;100% menunjukkan ada outlet aktif bertransaksi yang belum masuk di daftar Master Outlet Resmi.
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Top 10 Volume Cities Horizontal Bar */}
+      <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6">
+        <h2 className="font-display text-lg font-bold text-[#14261E] mb-1">
+          Top 10 Kota Penyumbang Volume ({suffix})
+        </h2>
+        <p className="text-xs text-[#64756D] mb-4">
+          Distribusi konsentrasi penjualan tertinggi
+        </p>
+        <div className="h-[280px] w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={topVolumeCities} layout="vertical" margin={{ top: 0, right: 20, left: 20, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" horizontal={false} />
+              <XAxis
+                type="number"
+                tick={{ fontSize: 11, fill: '#64756D' }}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={(v) => fmtCompact(v)}
+              />
+              <YAxis
+                type="category"
+                dataKey="fullKota"
+                width={100}
+                tick={{ fontSize: 11, fill: '#14261E', fontWeight: 500 }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <Tooltip
+                formatter={(v: unknown) => [
+                  `${unit === 'karton' ? fmtDec(Number(v), 2) : fmtInt(Number(v))} ${suffix}`,
+                  'Volume',
+                ]}
+                contentStyle={{
+                  backgroundColor: '#14261E',
+                  border: 'none',
+                  borderRadius: '8px',
+                  color: '#FFFFFF',
+                  fontSize: '12px',
+                }}
+              />
+              <Bar dataKey="value" fill="#0F766E" radius={[0, 6, 6, 0]} barSize={18} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Herbacore Regional Pulse",
+  "description": "Dashboard infografis eksekutif PT Herbacore untuk konsolidasi otomatis 5 report PDU distributor, konversi satuan stok, analisis cakupan wilayah, dan performa outlet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
