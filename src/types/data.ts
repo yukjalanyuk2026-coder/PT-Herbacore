@@ -56,6 +56,7 @@ export interface StandardTransaction {
 
 export interface StockRecord {
   pduId: PduId;
+  tahun?: number;
   bulanNo: number;
   bulan: string;
   kodeProduk: string;
@@ -72,6 +73,7 @@ export interface StockRecord {
 
 export interface SellingInMonthly {
   pduId: PduId;
+  tahun?: number;
   bulanNo: number;
   bulan: string;
   kodeProduk: string;
@@ -83,6 +85,7 @@ export interface SellingInMonthly {
 }
 
 export interface MonthlySummaryRow {
+  tahun?: number;
   bulanNo: number;
   bulan: string;
   realisasiPcs: number;
@@ -116,6 +119,10 @@ export interface CityCoverageRow {
   ntsPct: number | null;
 }
 
+export type DormantPolicy = 'by-channel' | '3m' | '6m' | '12m';
+
+export type OutletActivityTier = 'active' | 'slow' | 'dormant' | 'inactive';
+
 export interface DormantOutletItem {
   pduId: PduId;
   idOutlet: string;
@@ -124,6 +131,8 @@ export interface DormantOutletItem {
   tipe: 'Apotek' | 'PBF/Grosir' | 'Klinik/RS' | 'Toko Obat' | 'Lainnya';
   sales: string;
   bulanTerakhir: string;
+  /** Exact months elapsed since last order relative to latest dataset month */
+  bulanIdle?: number;
   totalPcs: number;
   totalKarton: number;
   prioritas: 'TINGGI' | 'SEDANG' | 'RENDAH';
@@ -197,13 +206,29 @@ export interface UnitOverrideRule {
   factorToPcs: number;
 }
 
+export interface ProductAliasRule {
+  id: string;
+  pduId: PduId | 'all';
+  rawName: string;
+  kodeProduk: string;
+}
+
+export interface DetectedPeriodItem {
+  tahun: number;
+  bulanNo: number;
+  label: string;
+  kind: 'tx' | 'stock' | 'selling-in';
+}
+
 export interface UploadParseResult {
   fileName: string;
   detectedPdu: PduId | null;
+  pduAutoMatched?: boolean;
   fileKind: 'pdu-sales-stock' | 'selling-in' | 'master-resmi' | 'unknown';
   sheetsFound: string[];
   salesRowsParsed: number;
   stockRowsParsed: number;
+  detectedPeriods?: DetectedPeriodItem[];
   unknownProducts: string[];
   unknownUnits: string[];
   warnings: string[];
@@ -211,4 +236,13 @@ export interface UploadParseResult {
   stock: StockRecord[];
   sellingIn?: SellingInMonthly[];
   resmiOutlets?: { kota: string; provinsi: string; nama: string }[];
+}
+
+export interface BackupEnvelope {
+  app: 'herbacore-regional-pulse';
+  version: 1;
+  exportedAt: string;
+  datasets: Record<PduId, PduDataset>;
+  unitRules: UnitOverrideRule[];
+  productAliases: ProductAliasRule[];
 }

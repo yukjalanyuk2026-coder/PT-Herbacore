@@ -1,0 +1,517 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from 'recharts';
+import { ArrowRight, Box, BarChart3, Check, RotateCcw, SlidersHorizontal, Target } from 'lucide-react';
+import { PduDataset, PduId } from '../types/data';
+import { PDU_PROFILES } from '../data/masterData';
+import { fmtDec, fmtPct } from '../lib/format';
+import {
+  DEFAULT_MONTHLY_TARGETS_KTN,
+  PduTargetProgress,
+  TargetBasis,
+  computeTargetProgress,
+  loadMonthlyTargets,
+  saveMonthlyTargets,
+} from '../lib/targets';
+import { AnimatedNumber } from './Chart3DVisuals';
+import InteractiveColumn3D, { Column3DDatum } from './InteractiveColumn3D';
+
+interface TargetAchievementPanelProps {
+  datasets: Record<PduId, PduDataset>;
+  selectedPdu: PduId | 'all';
+  selectedYear: number | 'all';
+  selectedMonth: number | 'all';
+  compact?: boolean;
+  onNavigateToDistributor?: () => void;
+}
+
+const STATUS_STYLE: Record<
+  PduTargetProgress['status'],
+  { label: string; color: string; textClass: string }
+> = {
+  tercapai: {
+    label: 'Tercapai',
+    color: '#16A34A',
+    textClass: 'text-[#16A34A] dark:text-[#4ADE80]',
+  },
+  hampir: {
+    label: 'Hampir Tercapai',
+    color: '#D97706',
+    textClass: 'text-[#D97706] dark:text-[#FBBF24]',
+  },
+  kurang: {
+    label: 'Di Bawah Target',
+    color: '#DC2626',
+    textClass: 'text-[#DC2626] dark:text-[#F87171]',
+  },
+  menunggu: {
+    label: 'Menunggu Data',
+    color: '#94A3B8',
+    textClass: 'text-ink-muted',
+  },
+};
+
+export default function TargetAchievementPanel({
+  datasets,
+  selectedPdu,
+  selectedYear,
+  selectedMonth,
+  compact = false,
+  onNavigateToDistributor,
+}: TargetAchievementPanelProps) {
+  const [targets, setTargets] = useState<Record<PduId, number>>(() => loadMonthlyTargets());
+  const [draftTargets, setDraftTargets] = useState<Record<PduId, number>>(targets);
+  const [basis, setBasis] = useState<TargetBasis>('selling-in');
+  const [editing, setEditing] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [chartView, setChartView] = useState<'3d' | '2d'>('3d');
+
+  useEffect(() => {
+    setDraftTargets(targets);
+  }, [targets]);
+
+  const summary = useMemo(
+    () =>
+      computeTargetProgress(
+        datasets,
+        targets,
+        basis,
+        selectedPdu,
+        selectedYear,
+        selectedMonth
+      ),
+    [datasets, targets, basis, selectedPdu, selectedYear, selectedMonth]
+  );
+
+  const threeData: Column3DDatum[] = useMemo(
+    () =>
+      summary.monthlySeries.map((pt) => {
+        const hit = (pt.achievementPct ?? 0) >= 100;
+        const near = (pt.achievementPct ?? 0) >= 75;
+        return {
+          label: pt.label,
+          fullLabel: pt.fullLabel,
+          highlight: selectedMonth === pt.bulanNo,
+          values: {
+            target: pt.targetKtn,
+            actual: pt.actualKtn,
+          },
+          meta: [
+            {
+              label: 'Pencapaian',
+              value: pt.achievementPct !== null ? fmtPct(pt.achievementPct, 1) : '—',
+              tone: hit ? 'teal' : near ? 'amber' : 'rose',
+            },
+          ],
+          insight:
+            pt.gapKtn >= 0
+              ? `Target bulan ${pt.fullLabel} terlampaui +${fmtDec(pt.gapKtn, 1)} Ktn (${fmtPct(pt.achievementPct, 1)}).`
+              : `Kurang ${fmtDec(Math.abs(pt.gapKtn), 1)} Ktn dari target ${fmtDec(pt.targetKtn, 1)} Ktn pada ${pt.fullLabel}.`,
+        };
+      }),
+    [summary.monthlySeries, selectedMonth]
+  );
+
+  const handleSaveTargets = () => {
+    const cleaned: Record<PduId, number> = { ...targets };
+    for (const p of PDU_PROFILES) {
+      const val = Number(draftTargets[p.id]);
+      cleaned[p.id] = Number.isFinite(val) && val >= 0 ? val : DEFAULT_MONTHLY_TARGETS_KTN[p.id];
+    }
+    setTargets(cleaned);
+    saveMonthlyTargets(cleaned);
+    setEditing(false);
+    setSavedNotice(true);
+    window.setTimeout(() => setSavedNotice(false), 2000);
+  };
+
+  const handleResetDefaults = () => {
+    setDraftTargets({ ...DEFAULT_MONTHLY_TARGETS_KTN });
+    setTargets({ ...DEFAULT_MONTHLY_TARGETS_KTN });
+    saveMonthlyTargets({ ...DEFAULT_MONTHLY_TARGETS_KTN });
+    setEditing(false);
+    setSavedNotice(true);
+    window.setTimeout(() => setSavedNotice(false), 2000);
+  };
+
+  const overallColor =
+    summary.overallAchievementPct === null
+      ? 'text-ink-muted'
+      : summary.overallAchievementPct >= 100
+      ? 'text-[#16A34A] dark:text-[#4ADE80]'
+      : summary.overallAchievementPct >= 75
+      ? 'text-[#D97706] dark:text-[#FBBF24]'
+      : 'text-[#DC2626] dark:text-[#F87171]';
+
+  return (
+    <section
+      className="report-reveal bg-surface rounded-2xl border border-hairline p-5 sm:p-6"
+      style={{ ['--reveal-delay' as string]: '140ms' }}
+    >
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Target className="w-4 h-4 text-accent-text shrink-0" />
+            <h2 className="font-display text-lg sm:text-xl font-bold text-ink">
+              Target vs Pencapaian Distributor (Karton)
+            </h2>
+            {savedNotice && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16A34A] dark:text-[#4ADE80]">
+                <Check className="w-3.5 h-3.5" /> Tersimpan
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Target pengambilan bulanan per PDU (total {fmtDec(summary.totalMonthlyTargetKtn, 0)} Ktn/bln) · Sales berstatus SPR (kunjungan terpisah, tanpa target penjualan)
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Basis toggle */}
+          <div className="flex items-center gap-0.5 p-1 bg-canvas rounded-xl">
+            <button
+              type="button"
+              onClick={() => setBasis('selling-in')}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                basis === 'selling-in'
+                  ? 'bg-accent text-on-accent shadow-xs'
+                  : 'text-ink-soft hover:text-ink'
+              }`}
+            >
+              Pengambilan (SI)
+            </button>
+            <button
+              type="button"
+              onClick={() => setBasis('realisasi')}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                basis === 'realisasi'
+                  ? 'bg-hero text-white shadow-xs'
+                  : 'text-ink-soft hover:text-ink'
+              }`}
+            >
+              Penjualan Keluar
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setEditing((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+              editing
+                ? 'border-accent-border bg-accent-soft text-accent-text'
+                : 'border-hairline bg-surface-soft text-ink-soft hover:text-ink hover:border-accent-border'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Atur Target
+          </button>
+
+          {compact && onNavigateToDistributor && (
+            <button
+              type="button"
+              onClick={onNavigateToDistributor}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-accent-text hover:underline cursor-pointer whitespace-nowrap pl-1"
+            >
+              Detail <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Editable Monthly Target Form */}
+      {editing && (
+        <div className="mt-4 rounded-xl border border-accent-border bg-accent-soft/40 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold text-ink">
+              Edit Target Pengambilan Bulanan (Karton / Bulan)
+            </p>
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-ink-muted hover:text-ink cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" /> Reset Default
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            {PDU_PROFILES.map((p) => (
+              <label key={p.id} className="block space-y-1">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-soft">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: p.color }}
+                  />
+                  {p.shortName}
+                </span>
+                <div className="relative">
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={draftTargets[p.id] ?? 0}
+                    onChange={(e) =>
+                      setDraftTargets((prev) => ({
+                        ...prev,
+                        [p.id]: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="w-full rounded-lg border border-hairline bg-surface px-3 py-1.5 pr-10 font-num text-sm font-bold text-ink focus:outline-none focus:border-accent-text"
+                  />
+                  <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-medium text-ink-muted">
+                    Ktn
+                  </span>
+                </div>
+              </label>
+            ))}
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setDraftTargets(targets);
+                setEditing(false);
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-ink-muted hover:text-ink cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveTargets}
+              className="px-4 py-1.5 rounded-lg bg-accent text-on-accent text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              Simpan Target
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top 3 Aggregate Target KPIs */}
+      <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 pb-5 border-b border-divider">
+        <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
+          <p className="text-[11px] text-ink-muted">
+            Target Periode Aktif ({summary.pdusWithBasisData}/{summary.pduRows.length} PDU berdata)
+          </p>
+          <p className="stat-val-3d font-num text-xl sm:text-2xl font-bold text-ink mt-1">
+            <AnimatedNumber value={summary.totalActiveTargetKtn} formatter={(v) => fmtDec(v, 1)} />
+            <span className="ml-1.5 text-xs font-medium text-ink-muted">Ktn</span>
+          </p>
+          <p className="text-[11px] text-ink-muted mt-0.5 font-num">
+            Standar penuh: {fmtDec(summary.totalMonthlyTargetKtn, 0)} Ktn/bulan
+          </p>
+        </div>
+
+        <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
+          <p className="text-[11px] text-ink-muted">
+            Aktual {basis === 'selling-in' ? 'Pengambilan (SI)' : 'Penjualan Keluar'}
+          </p>
+          <p className="stat-val-3d font-num text-xl sm:text-2xl font-bold text-accent-text mt-1">
+            <AnimatedNumber value={summary.totalActualKtn} formatter={(v) => fmtDec(v, 1)} />
+            <span className="ml-1.5 text-xs font-medium text-ink-muted">Ktn</span>
+          </p>
+          <p className="text-[11px] text-ink-muted mt-0.5 font-num">
+            {summary.totalActiveTargetKtn > 0
+              ? `Selisih ${summary.totalGapKtn >= 0 ? '+' : ''}${fmtDec(summary.totalGapKtn, 1)} Ktn`
+              : 'Menunggu data transaksi PDU'}
+          </p>
+        </div>
+
+        <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
+          <p className="text-[11px] text-ink-muted">% Pencapaian</p>
+          <p className={`stat-val-3d font-num text-xl sm:text-2xl font-bold mt-1 ${overallColor}`}>
+            {summary.overallAchievementPct !== null ? (
+              <AnimatedNumber
+                value={summary.overallAchievementPct}
+                formatter={(v) => fmtPct(v, 1)}
+              />
+            ) : (
+              '—'
+            )}
+          </p>
+          <p className="text-[11px] text-ink-muted mt-0.5">
+            {summary.overallAchievementPct === null
+              ? 'Upload Excel untuk hitung capaian'
+              : summary.overallAchievementPct >= 100
+              ? 'Target periode sudah terlampaui'
+              : summary.overallAchievementPct >= 75
+              ? 'Mendekati target periode'
+              : 'Perlu akselerasi pengambilan'}
+          </p>
+        </div>
+      </div>
+
+      {/* Per-PDU Target vs Actual Cards */}
+      <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        {summary.pduRows.map((row, idx) => {
+          const st = STATUS_STYLE[row.status];
+          const pctWidth = row.achievementPct !== null ? Math.min(100, Math.max(3, row.achievementPct)) : 0;
+          return (
+            <div
+              key={row.pduId}
+              className="report-card-3d rounded-xl border border-hairline bg-surface-soft p-4 flex flex-col justify-between gap-3"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-bold text-ink truncate">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: row.color }}
+                    />
+                    {row.shortName}
+                  </span>
+                  <span className={`font-num text-sm font-bold shrink-0 ${st.textClass}`}>
+                    {row.achievementPct !== null ? (
+                      <AnimatedNumber
+                        value={row.achievementPct}
+                        formatter={(v) => fmtPct(v, 0)}
+                      />
+                    ) : (
+                      '—'
+                    )}
+                  </span>
+                </div>
+                <p className="text-[11px] text-ink-muted mt-0.5 font-num">
+                  Target: {fmtDec(row.monthlyTargetKtn, 0)} Ktn/bln
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                {/* Progress bar with subtle 100% completion track */}
+                <div className="h-2 rounded-full bg-surface-muted overflow-hidden relative">
+                  {row.hasBasisData && (
+                    <div
+                      className="report-bar-grow h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${pctWidth}%`,
+                        backgroundColor: st.color,
+                        ['--reveal-delay' as string]: `${160 + idx * 60}ms`,
+                      }}
+                    />
+                  )}
+                </div>
+
+                {row.hasBasisData ? (
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-num">
+                    <span className="text-ink-soft font-semibold">
+                      {fmtDec(row.actualKtn, 1)} / {fmtDec(row.targetTotalKtn, 0)} Ktn
+                    </span>
+                    <span className={`font-bold shrink-0 ${st.textClass}`}>
+                      {row.gapKtn >= 0 ? '+' : ''}
+                      {fmtDec(row.gapKtn, 1)}
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-ink-muted">
+                    Upload Excel {basis === 'selling-in' ? 'SI' : 'transaksi'} →
+                  </p>
+                )}
+
+                <p className={`text-[10px] font-semibold ${st.textClass}`}>
+                  {row.hasBasisData
+                    ? `${st.label} · ${row.activeMonthCount} bln tercatat`
+                    : st.label}
+                </p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Interactive Monthly Target vs Actual Chart (full mode) */}
+      {!compact && summary.monthlySeries.length > 0 && (
+        <div className="mt-6 pt-5 border-t border-divider space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-base font-bold text-ink">
+                Pencapaian Bulanan: Target vs {basis === 'selling-in' ? 'Pengambilan (SI)' : 'Penjualan Keluar'}
+              </h3>
+              <p className="text-xs text-ink-muted">
+                Dihitung otomatis dari bulan dan PDU yang memiliki data laporan (Karton)
+              </p>
+            </div>
+            <div className="flex items-center gap-0.5 p-1 bg-canvas rounded-lg">
+              <button
+                type="button"
+                onClick={() => setChartView('3d')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  chartView === '3d' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Box className="w-3.5 h-3.5" /> 3D
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartView('2d')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  chartView === '2d' ? 'bg-hero text-white' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" /> 2D
+              </button>
+            </div>
+          </div>
+
+          {chartView === '3d' ? (
+            <InteractiveColumn3D
+              key={`target-${basis}-${selectedPdu}-${selectedYear}`}
+              data={threeData}
+              series={[
+                { key: 'target', label: 'Target (Ktn)', color: '#94A3B8' },
+                {
+                  key: 'actual',
+                  label: basis === 'selling-in' ? 'Pengambilan (SI)' : 'Penjualan Keluar',
+                  color: '#16A34A',
+                },
+              ]}
+              mode="grouped"
+              unitLabel="Ktn"
+              isDecimal
+              height={250}
+              subtitle="Klik batang bulan untuk membaca selisih dan % pencapaian target"
+            />
+          ) : (
+            <div className="h-[260px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={summary.monthlySeries}
+                  margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" vertical={false} />
+                  <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#52655C' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: '#64756D' }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    formatter={(v: unknown, name: unknown) => [
+                      `${fmtDec(Number(v), 2)} Ktn`,
+                      name === 'targetKtn'
+                        ? 'Target'
+                        : basis === 'selling-in'
+                        ? 'Pengambilan (SI)'
+                        : 'Penjualan Keluar',
+                    ]}
+                    contentStyle={{
+                      backgroundColor: '#14261E',
+                      border: 'none',
+                      borderRadius: '8px',
+                      color: '#FFFFFF',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Bar dataKey="targetKtn" fill="#94A3B8" radius={[6, 6, 0, 0]} barSize={24} animationDuration={680} />
+                  <Bar dataKey="actualKtn" fill="#16A34A" radius={[6, 6, 0, 0]} barSize={24} animationDuration={820} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

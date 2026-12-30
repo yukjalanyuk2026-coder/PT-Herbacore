@@ -1,27 +1,71 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --theme-canvas: #f5f7f6;
+  --theme-surface: #ffffff;
+  --theme-surface-soft: #fafcfb;
+  --theme-surface-muted: #eff3f1;
+  --theme-border: #e2e8e5;
+  --theme-divider: #eff3f1;
+  --theme-ink: #14261e;
+  --theme-ink-soft: #52655c;
+  --theme-ink-muted: #64756d;
+  --theme-accent: #0f766e;
+  --theme-accent-fill: #0f766e;
+  --theme-accent-on: #ffffff;
+  --theme-accent-soft: #e6f4f1;
+  --theme-accent-border: #b7e4db;
+  --theme-hero: #14261e;
+  --theme-hero-soft: #1f3b2e;
+  --theme-hero-text: #ffffff;
+  --theme-glare: rgba(20, 184, 166, 0.16);
+  --theme-shadow-tint: rgba(20, 38, 30, 0.14);
+  --theme-shadow-accent: rgba(15, 118, 110, 0.24);
+}
 
 @theme {
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-canvas: #f5f7f6;
-  --color-surface: #ffffff;
-  --color-forest: #14261e;
-  --color-forest-soft: #1f3b2e;
-  --color-teal-brand: #0f766e;
-  --color-teal-light: #e6f4f1;
+  --color-canvas: var(--theme-canvas);
+  --color-surface: var(--theme-surface);
+  --color-surface-soft: var(--theme-surface-soft);
+  --color-surface-muted: var(--theme-surface-muted);
+  --color-hairline: var(--theme-border);
+  --color-divider: var(--theme-divider);
+  --color-ink: var(--theme-ink);
+  --color-ink-soft: var(--theme-ink-soft);
+  --color-ink-muted: var(--theme-ink-muted);
+  --color-accent: var(--theme-accent-fill);
+  --color-accent-text: var(--theme-accent);
+  --color-on-accent: var(--theme-accent-on);
+  --color-accent-soft: var(--theme-accent-soft);
+  --color-accent-border: var(--theme-accent-border);
+  --color-hero: var(--theme-hero);
+  --color-hero-soft: var(--theme-hero-soft);
+
+  --color-forest: var(--theme-hero);
+  --color-forest-soft: var(--theme-hero-soft);
+  --color-teal-brand: var(--theme-accent-fill);
+  --color-teal-light: var(--theme-accent-soft);
   --color-amber-signal: #d97706;
   --color-crimson-signal: #dc2626;
-  --color-hairline: #e2e8e5;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: var(--color-canvas);
-    color: var(--color-forest);
+    background-color: var(--theme-canvas);
+    color: var(--theme-ink);
     scroll-behavior: smooth;
+    transition: background-color 0.28s ease, color 0.22s ease;
+  }
+
+  body {
+    background-color: var(--theme-canvas);
+    color: var(--theme-ink);
   }
 
   h1, h2, h3, h4 {
@@ -173,22 +217,26 @@
 @keyframes report-page-enter {
   0% {
     opacity: 0;
-    transform: translateY(14px) scale(0.992);
+    translate: 0 14px;
+    scale: 0.992;
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    translate: 0 0;
+    scale: 1;
   }
 }
 
 @keyframes report-card-enter {
   0% {
     opacity: 0;
-    transform: translateY(18px) scale(0.985);
+    translate: 0 18px;
+    scale: 0.985;
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    translate: 0 0;
+    scale: 1;
   }
 }
 
@@ -245,24 +293,15 @@
   }
 }
 
-@keyframes report-sheen-sweep {
-  0% {
-    transform: translateX(-120%) skewX(-18deg);
-  }
-  100% {
-    transform: translateX(240%) skewX(-18deg);
-  }
-}
-
 .report-page-enter {
   animation: report-page-enter 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity;
+  will-change: translate, scale, opacity;
 }
 
 .report-reveal {
   animation: report-card-enter 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
   animation-delay: var(--reveal-delay, 0ms);
-  will-change: transform, opacity;
+  will-change: translate, scale, opacity;
 }
 
 .report-slab-enter {
@@ -278,33 +317,217 @@
   will-change: transform, opacity;
 }
 
-.report-card-3d {
+/* Interactive 3D Mouse-Tilt & Tactile Click Cards (driven by useCardTilt3D) */
+@keyframes card-3d-ripple {
+  0% {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.45;
+  }
+  55% {
+    opacity: 0.22;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(3.2);
+    opacity: 0;
+  }
+}
+
+.report-card-3d,
+.report-card-3d-subtle {
   position: relative;
   overflow: hidden;
-  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.24s cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 0.2s ease;
+  transform-origin: center center;
+  transform: perspective(760px)
+    translate3d(0, calc(var(--tilt-lift, 0px) + var(--press-lift, 0px)), var(--tilt-z, 0px))
+    rotateX(var(--tilt-rx, 0deg))
+    rotateY(var(--tilt-ry, 0deg))
+    scale(calc(var(--tilt-scale, 1) * var(--press-scale, 1)));
+  box-shadow: 0 3px 0 0 var(--theme-shadow-tint),
+    0 8px 18px -10px var(--theme-shadow-tint);
+  transition: transform 0.48s cubic-bezier(0.22, 1.32, 0.36, 1),
+    box-shadow 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.22s ease,
+    background-color 0.24s ease;
+  will-change: transform, box-shadow;
 }
 
-.report-card-3d:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 12px 28px -12px rgba(20, 38, 30, 0.16), 0 4px 10px -6px rgba(15, 118, 110, 0.12);
+.report-card-3d-subtle {
+  box-shadow: 0 4px 0 0 rgba(0, 0, 0, 0.28),
+    0 14px 30px -14px rgba(0, 0, 0, 0.45);
 }
 
-.report-card-3d::after {
+.report-card-3d[data-tilting='true'],
+.report-card-3d-subtle[data-tilting='true'] {
+  transition: transform 0.07s linear,
+    box-shadow 0.16s ease-out,
+    border-color 0.18s ease;
+  z-index: 6;
+}
+
+.report-card-3d[data-tilting='true'] {
+  border-color: var(--theme-accent-border);
+  box-shadow: var(--tilt-sx, 0px) var(--tilt-sy, 22px) 42px -12px var(--theme-shadow-tint),
+    0 10px 22px -10px var(--theme-shadow-accent),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -3px 0 var(--theme-shadow-accent);
+}
+
+.dark .report-card-3d[data-tilting='true'] {
+  box-shadow: var(--tilt-sx, 0px) var(--tilt-sy, 22px) 44px -10px rgba(0, 0, 0, 0.65),
+    0 8px 24px -10px var(--theme-shadow-accent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -3px 0 var(--theme-shadow-accent);
+}
+
+.report-card-3d-subtle[data-tilting='true'] {
+  box-shadow: var(--tilt-sx, 0px) var(--tilt-sy, 26px) 52px -14px rgba(0, 0, 0, 0.55),
+    0 0 0 1px var(--theme-accent-border),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -3px 0 var(--theme-shadow-accent);
+}
+
+/* Elastic downward depth recoil when clicked / pressed */
+.report-card-3d[data-pressing='true'],
+.report-card-3d-subtle[data-pressing='true'] {
+  transition: transform 0.09s cubic-bezier(0.2, 0, 0.2, 1),
+    box-shadow 0.09s ease;
+  z-index: 8;
+}
+
+.report-card-3d[data-pressing='true'] {
+  box-shadow: 0 2px 6px -2px var(--theme-shadow-tint),
+    0 0 0 1.5px var(--theme-accent-border),
+    inset 0 3px 10px var(--theme-shadow-accent);
+}
+
+.report-card-3d-subtle[data-pressing='true'] {
+  box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.55),
+    inset 0 2px 12px rgba(0, 0, 0, 0.28);
+}
+
+/* Click ripple wave radiating from exact pointer coordinates */
+.report-card-3d::before,
+.report-card-3d-subtle::before {
+  content: '';
+  position: absolute;
+  left: var(--press-x, 50%);
+  top: var(--press-y, 50%);
+  width: 140px;
+  height: 140px;
+  border-radius: 9999px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0);
+  background: radial-gradient(
+    circle,
+    var(--theme-shadow-accent) 0%,
+    var(--theme-glare) 48%,
+    transparent 74%
+  );
+  z-index: 1;
+}
+
+.report-card-3d-subtle::before {
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.28) 0%,
+    var(--theme-glare) 50%,
+    transparent 74%
+  );
+}
+
+.report-card-3d[data-ripple='true']::before,
+.report-card-3d-subtle[data-ripple='true']::before {
+  animation: card-3d-ripple 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Glossy directional light glare sweeping across the tilted 3D plane */
+.report-card-3d::after,
+.report-card-3d-subtle::after {
   content: '';
   position: absolute;
   inset: 0;
-  width: 45%;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.28) 50%, transparent 100%);
-  transform: translateX(-140%) skewX(-18deg);
-  opacity: 0;
+  border-radius: inherit;
+  opacity: var(--tilt-glare, 0);
+  background: radial-gradient(
+    320px circle at var(--tilt-gx, 50%) var(--tilt-gy, 50%),
+    rgba(255, 255, 255, 0.48) 0%,
+    var(--theme-glare) 36%,
+    transparent 68%
+  );
+  transition: opacity 0.28s ease;
+  z-index: 1;
 }
 
-.report-card-3d:hover::after {
-  opacity: 1;
-  animation: report-sheen-sweep 0.75s cubic-bezier(0.16, 1, 0.3, 1) both;
+.dark .report-card-3d::after {
+  background: radial-gradient(
+    320px circle at var(--tilt-gx, 50%) var(--tilt-gy, 50%),
+    rgba(255, 255, 255, 0.14) 0%,
+    var(--theme-glare) 38%,
+    transparent 68%
+  );
+}
+
+.report-card-3d-subtle::after {
+  background: radial-gradient(
+    520px circle at var(--tilt-gx, 50%) var(--tilt-gy, 50%),
+    rgba(52, 211, 153, 0.34) 0%,
+    rgba(251, 191, 36, 0.12) 38%,
+    transparent 72%
+  );
+}
+
+/* Subtle inner 3D parallax pop for KPI numerals inside tilted cards */
+.stat-val-3d {
+  position: relative;
+  z-index: 2;
+  display: block;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition: transform 0.38s cubic-bezier(0.22, 1.32, 0.36, 1),
+    text-shadow 0.24s ease;
+  will-change: transform;
+}
+
+.report-card-3d[data-tilting='true'] .stat-val-3d,
+.report-card-3d-subtle[data-tilting='true'] .stat-val-3d {
+  transition: transform 0.08s linear;
+  transform: translate3d(var(--tilt-px, 0px), calc(var(--tilt-py, 0px) - 2px), 0) scale(1.035);
+}
+
+.report-card-3d[data-pressing='true'] .stat-val-3d,
+.report-card-3d-subtle[data-pressing='true'] .stat-val-3d {
+  transition: transform 0.08s ease;
+  transform: translate3d(0, 1px, 0) scale(0.975);
+}
+
+/* Interactive dark KPI tiles inside Hero Banner */
+.hero-stat-3d {
+  position: relative;
+  padding: 0.875rem 1rem;
+  margin: -0.5rem -0.625rem;
+  border-radius: 0.875rem;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.025);
+  transition: transform 0.32s cubic-bezier(0.22, 1.32, 0.36, 1),
+    background-color 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.28s ease;
+  will-change: transform;
+}
+
+.hero-stat-3d:hover {
+  transform: perspective(640px) translate3d(0, -4px, 0) rotateX(4deg) scale(1.028);
+  background: rgba(255, 255, 255, 0.075);
+  border-color: rgba(52, 211, 153, 0.38);
+  box-shadow: 0 14px 26px -10px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.hero-stat-3d:active {
+  transition: transform 0.08s ease;
+  transform: perspective(640px) translate3d(0, 1px, 0) scale(0.972);
+  background: rgba(52, 211, 153, 0.12);
 }
 
 .report-hero-shimmer {

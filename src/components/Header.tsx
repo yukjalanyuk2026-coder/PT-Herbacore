@@ -18,13 +18,13 @@ const NAV_ITEMS: { id: NavTab; label: string }[] = [
 
 export default function Header({ activeTab, onTabChange, onOpenUpload }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#E2E8E5]">
+    <header className="sticky top-0 z-30 bg-surface/95 backdrop-blur-sm border-b border-hairline transition-colors">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
           onClick={() => onTabChange('overview')}
-          className="font-display text-lg font-extrabold tracking-tight text-[#14261E] whitespace-nowrap shrink-0 cursor-pointer hover:text-[#0F766E] transition-colors"
+          className="font-display text-lg font-extrabold tracking-tight text-ink whitespace-nowrap shrink-0 cursor-pointer hover:text-accent-text transition-colors"
         >
           Herbacore
         </button>
@@ -43,15 +43,15 @@ export default function Header({ activeTab, onTabChange, onOpenUpload }: HeaderP
                 onClick={() => onTabChange(item.id)}
                 className={`relative py-5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
-                    ? 'text-[#0F766E]'
-                    : 'text-[#52655C] hover:text-[#14261E]'
+                    ? 'text-accent-text'
+                    : 'text-ink-soft hover:text-ink'
                 }`}
               >
                 {item.label}
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#0F766E]"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-accent-text"
                   />
                 )}
               </button>
@@ -64,7 +64,7 @@ export default function Header({ activeTab, onTabChange, onOpenUpload }: HeaderP
           <button
             type="button"
             onClick={onOpenUpload}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#14261E] text-white text-xs sm:text-sm font-semibold hover:bg-[#0F766E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-accent text-on-accent text-xs sm:text-sm font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Upload className="w-4 h-4 shrink-0" />
             <span>Upload Excel</span>
@@ -75,7 +75,7 @@ export default function Header({ activeTab, onTabChange, onOpenUpload }: HeaderP
       {/* Compact mobile nav bar */}
       <nav
         aria-label="Navigasi mobile"
-        className="md:hidden border-t border-[#E2E8E5] px-4 flex items-center gap-5 overflow-x-auto"
+        className="md:hidden border-t border-hairline px-4 flex items-center gap-5 overflow-x-auto"
       >
         {NAV_ITEMS.map((item) => {
           const active = activeTab === item.id;
@@ -85,14 +85,14 @@ export default function Header({ activeTab, onTabChange, onOpenUpload }: HeaderP
               type="button"
               onClick={() => onTabChange(item.id)}
               className={`relative py-2.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                active ? 'text-[#0F766E]' : 'text-[#52655C]'
+                active ? 'text-accent-text' : 'text-ink-soft'
               }`}
             >
               {item.label}
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#0F766E]"
+                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-accent-text"
                 />
               )}
             </button>

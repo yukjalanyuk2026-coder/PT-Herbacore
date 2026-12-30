@@ -2,9 +2,11 @@ import * as XLSX from 'xlsx';
 import {
   CityCoverageRow,
   DormantOutletItem,
+  DetectedPeriodItem,
   MonthlySummaryRow,
   PduDataset,
   PduId,
+  ProductAliasRule,
   RepeatBucket,
   SalesmanMetric,
   SellingInMonthly,
@@ -83,9 +85,36 @@ export function detectPduFromFile(fileName: string, sheetNames: string[], sample
   return null;
 }
 
-export function matchProductCode(rawName: string, rawCode = ''): string | null {
-  const combined = `${rawCode} ${rawName}`.toUpperCase();
-  if (!combined.trim()) return null;
+export function detectYearFromText(text: string, fallback = 2026): number {
+  const m = (text || '').match(/\b(202[0-9]|203[0-5])\b/);
+  if (m) {
+    const y = parseInt(m[1], 10);
+    if (y >= 2020 && y <= 2035) return y;
+  }
+  return fallback;
+}
+
+export function matchProductCode(
+  rawName: string,
+  rawCode = '',
+  aliases: ProductAliasRule[] = [],
+  pduId?: PduId
+): string | null {
+  const combined = `${rawCode} ${rawName}`.toUpperCase().trim();
+  if (!combined) return null;
+
+  // User-saved product aliases always win
+  if (aliases.length > 0) {
+    const rawUpper = cleanStr(rawName).toUpperCase();
+    const codeUpper = cleanStr(rawCode).toUpperCase();
+    const matched = aliases.find((a) => {
+      if (pduId && a.pduId !== 'all' && a.pduId !== pduId) return false;
+      const target = cleanStr(a.rawName).toUpperCase();
+      if (!target) return false;
+      return rawUpper === target || codeUpper === target || combined.includes(target);
+    });
+    if (matched) return matched.kodeProduk;
+  }
 
   // Direct official / distributor SKU codes
   if (combined.includes('K09BL') || combined.includes('PKB-BD01') || combined.includes('BRG0003228') || combined.includes('HU/114') || combined.includes('JAMU114') || combined.includes('KAPSI-003')) {
@@ -238,12 +267,15 @@ function findHeaderCol(headers: string[], candidates: string[]): number {
 function parseStackedStockSheet(
   rows: unknown[][],
   pduId: PduId,
+  defaultYear: number,
   overrides: UnitOverrideRule[],
+  aliases: ProductAliasRule[],
   unknownProducts: Set<string>,
   unknownUnits: Set<string>
 ): StockRecord[] {
   const results: StockRecord[] = [];
   let activeMonth = { bulanNo: 11, bulan: 'NOVEMBER' };
+  let activeYear = defaultYear;
   let colMap: {
     kode: number;
     nama: number;
@@ -261,7 +293,7 @@ function parseStackedStockSheet(
     const joined = cells.filter(Boolean).join(' ').toUpperCase();
     if (!joined) continue;
 
-    // Detect section title like "SISA STOK NOVEMBER" / "STOCK OKTOBER" / "SEPTEBER"
+    // Detect section title like "SISA STOK NOVEMBER 2026" / "STOCK JANUARI 2027"
     if (
       cells.filter(Boolean).length <= 3 &&
       (joined.includes('STOK') || joined.includes('STOCK') || normalizeMonth(joined))
@@ -269,6 +301,7 @@ function parseStackedStockSheet(
       const m = normalizeMonth(joined);
       if (m) {
         activeMonth = m;
+        activeYear = detectYearFromText(joined, defaultYear);
         colMap = null;
         continue;
       }
@@ -300,7 +333,7 @@ function parseStackedStockSheet(
     // Bina Mitra freeform line style: "kapsida HS = 2.048 pak"
     if (joined.includes('=')) {
       const [lhs, rhs] = joined.split('=');
-      const code = matchProductCode(lhs);
+      const code = matchProductCode(lhs, '', aliases, pduId);
       const mNum = rhs?.match(/([\d.,]+)\s*([A-Z/]+)?/i);
       if (code && mNum) {
         const qtyAsli = toNumber(mNum[1]);
@@ -310,6 +343,7 @@ function parseStackedStockSheet(
         const isiKarton = PRODUCT_MAP[code]?.isiKarton || 288;
         results.push({
           pduId,
+          tahun: activeYear,
           bulanNo: activeMonth.bulanNo,
           bulan: activeMonth.bulan,
           kodeProduk: code,
@@ -327,7 +361,7 @@ function parseStackedStockSheet(
     if (colMap && colMap.nama >= 0) {
       const rawName = cells[colMap.nama] || '';
       const rawCode = colMap.kode >= 0 ? cells[colMap.kode] || '' : '';
-      const prodCode = matchProductCode(rawName, rawCode);
+      const prodCode = matchProductCode(rawName, rawCode, aliases, pduId);
       if (!prodCode) {
         if (rawName && !rawName.toUpperCase().includes('NAMA') && !rawName.toUpperCase().includes('TOTAL')) {
           unknownProducts.add(rawName);
@@ -352,6 +386,7 @@ function parseStackedStockSheet(
       }
       results.push({
         pduId,
+        tahun: activeYear,
         bulanNo: activeMonth.bulanNo,
         bulan: activeMonth.bulan,
         kodeProduk: prodCode,
@@ -367,7 +402,7 @@ function parseStackedStockSheet(
       });
     } else if (cells.filter(Boolean).length >= 2 && cells.filter(Boolean).length <= 4) {
       // Compact 2–4 column block like Bina Mitra June/Sept or Binaya Oct: "HS | 1038 | BOX | 7.21"
-      const prodCode = matchProductCode(cells[0]);
+      const prodCode = matchProductCode(cells[0], '', aliases, pduId);
       if (prodCode) {
         const qtyAsli = toNumber(row[1]);
         if (qtyAsli > 0) {
@@ -377,6 +412,7 @@ function parseStackedStockSheet(
           const isiKarton = PRODUCT_MAP[prodCode]?.isiKarton || 288;
           results.push({
             pduId,
+            tahun: activeYear,
             bulanNo: activeMonth.bulanNo,
             bulan: activeMonth.bulan,
             kodeProduk: prodCode,
@@ -391,13 +427,14 @@ function parseStackedStockSheet(
     }
   }
 
-  // Merge duplicate (bulanNo, kodeProduk) records by summing PCS (e.g. Bouty Nitasan PLS + SLOP)
+  // Merge duplicate (tahun, bulanNo, kodeProduk) records by summing PCS
   const merged = new Map<string, StockRecord>();
   for (const s of results) {
-    const key = `${s.bulanNo}|${s.kodeProduk}`;
+    const yr = s.tahun || defaultYear;
+    const key = `${yr}-${s.bulanNo}|${s.kodeProduk}`;
     const prev = merged.get(key);
     if (!prev) {
-      merged.set(key, { ...s });
+      merged.set(key, { ...s, tahun: yr });
     } else {
       const isiKarton = PRODUCT_MAP[s.kodeProduk]?.isiKarton || 288;
       prev.qtyPcs += s.qtyPcs;
@@ -414,7 +451,8 @@ function parseStackedStockSheet(
 export async function parseExcelFile(
   file: File,
   forcedPdu: PduId | null,
-  overrides: UnitOverrideRule[]
+  overrides: UnitOverrideRule[],
+  aliases: ProductAliasRule[] = []
 ): Promise<UploadParseResult> {
   const buffer = await file.arrayBuffer();
   const wb = XLSX.read(buffer, { type: 'array' });
@@ -429,6 +467,7 @@ export async function parseExcelFile(
   }
   const sampleText = sampleParts.join(' ');
   const upperName = file.name.toUpperCase();
+  const defaultYear = detectYearFromText(`${file.name} ${sheetNames.join(' ')} ${sampleText}`, 2026);
 
   // Detect file kind
   let fileKind: UploadParseResult['fileKind'] = 'pdu-sales-stock';
@@ -438,7 +477,9 @@ export async function parseExcelFile(
     fileKind = 'master-resmi';
   }
 
-  const detectedPdu = forcedPdu || detectPduFromFile(file.name, sheetNames, sampleText) || 'bina-mitra';
+  const autoMatchedPdu = detectPduFromFile(file.name, sheetNames, sampleText);
+  const pduAutoMatched = Boolean(forcedPdu || autoMatchedPdu);
+  const detectedPdu = forcedPdu || autoMatchedPdu || 'bina-mitra';
   const transactions: StandardTransaction[] = [];
   const stock: StockRecord[] = [];
   const sellingIn: SellingInMonthly[] = [];
@@ -493,10 +534,16 @@ export async function parseExcelFile(
           const r = rows[i];
           const prodCode = matchProductCode(
             cProd >= 0 ? cleanStr(r[cProd]) : '',
-            cCode >= 0 ? cleanStr(r[cCode]) : ''
+            cCode >= 0 ? cleanStr(r[cCode]) : '',
+            aliases,
+            detectedPdu
           );
           if (!prodCode) continue;
           const m = normalizeMonth(cBulan >= 0 ? cleanStr(r[cBulan]) : sName) || { bulanNo: 11, bulan: 'NOVEMBER' };
+          const siYear = detectYearFromText(
+            `${cBulan >= 0 ? cleanStr(r[cBulan]) : ''} ${sName}`,
+            defaultYear
+          );
           const qtyPcs = cQty >= 0 ? toNumber(r[cQty]) : 0;
           const isi = PRODUCT_MAP[prodCode]?.isiKarton || 288;
           const karton = cKtn >= 0 ? toNumber(r[cKtn]) : qtyPcs / isi;
@@ -505,6 +552,7 @@ export async function parseExcelFile(
           const netto = cNetto >= 0 ? toNumber(r[cNetto]) : dpp + ppn;
           sellingIn.push({
             pduId: detectedPdu,
+            tahun: siYear,
             bulanNo: m.bulanNo,
             bulan: m.bulan,
             kodeProduk: prodCode,
@@ -521,7 +569,16 @@ export async function parseExcelFile(
 
     // Stock sheets (multi-block vertical layouts)
     if (upperSheet.includes('STOK') || upperSheet.includes('STOCK')) {
-      const parsedStock = parseStackedStockSheet(rows, detectedPdu, overrides, unknownProducts, unknownUnits);
+      const sheetYear = detectYearFromText(sName, defaultYear);
+      const parsedStock = parseStackedStockSheet(
+        rows,
+        detectedPdu,
+        sheetYear,
+        overrides,
+        aliases,
+        unknownProducts,
+        unknownUnits
+      );
       stock.push(...parsedStock);
       continue;
     }
@@ -585,7 +642,7 @@ export async function parseExcelFile(
       const rawCode = cCode >= 0 ? cleanStr(r[cCode]) : '';
       if (!rawOutlet && !rawProd) continue;
 
-      const prodCode = matchProductCode(rawProd, rawCode);
+      const prodCode = matchProductCode(rawProd, rawCode, aliases, detectedPdu);
       if (!prodCode) {
         if (rawProd && !rawProd.toUpperCase().includes('TOTAL')) {
           unknownProducts.add(rawProd);
@@ -603,23 +660,28 @@ export async function parseExcelFile(
       const isiKarton = PRODUCT_MAP[prodCode]?.isiKarton || 288;
 
       const dateIso = cDate >= 0 ? excelSerialToIso(r[cDate]) : '';
+      const dateYear = dateIso ? parseInt(dateIso.slice(0, 4), 10) : 0;
       const dateMonth = dateIso ? { bulanNo: parseInt(dateIso.slice(5, 7), 10), bulan: MONTH_SHORT[parseInt(dateIso.slice(5, 7), 10)]?.toUpperCase() || 'NOV' } : null;
-      const cellMonth = cBulan >= 0 ? normalizeMonth(cleanStr(r[cBulan])) : null;
+      const cellMonthStr = cBulan >= 0 ? cleanStr(r[cBulan]) : '';
+      const cellMonth = cellMonthStr ? normalizeMonth(cellMonthStr) : null;
       const finalMonth =
         cellMonth ||
         sheetMonth ||
         (dateMonth ? normalizeMonth(dateMonth.bulan) : null) ||
         { bulanNo: 11, bulan: 'NOVEMBER' };
+      const finalYear =
+        (dateYear >= 2020 && dateYear <= 2035 ? dateYear : 0) ||
+        detectYearFromText(`${cellMonthStr} ${sName}`, defaultYear);
 
       const stdOutlet = rawOutlet.toUpperCase().replace(/\s+/g, ' ').trim();
       const idCust = cIdCust >= 0 && cleanStr(r[cIdCust]) ? cleanStr(r[cIdCust]) : `${detectedPdu.slice(0, 2).toUpperCase()}-${stdOutlet.slice(0, 12)}`;
 
       transactions.push({
-        id: `${detectedPdu}-${finalMonth.bulanNo}-${i}`,
+        id: `${detectedPdu}-${finalYear}-${finalMonth.bulanNo}-${i}`,
         pduId: detectedPdu,
         bulanNo: finalMonth.bulanNo,
         bulan: finalMonth.bulan,
-        tahun: 2026,
+        tahun: finalYear,
         tanggal: dateIso,
         noFaktur: cFaktur >= 0 ? cleanStr(r[cFaktur]) : '',
         idOutlet: idCust,
@@ -640,6 +702,50 @@ export async function parseExcelFile(
     }
   }
 
+  // Build deduplicated list of detected (tahun, bulanNo) periods for preview & overwrite checks
+  const periodMap = new Map<string, DetectedPeriodItem>();
+  for (const t of transactions) {
+    const k = `tx|${t.tahun}|${t.bulanNo}`;
+    if (!periodMap.has(k)) {
+      periodMap.set(k, {
+        tahun: t.tahun,
+        bulanNo: t.bulanNo,
+        label: `${MONTH_SHORT[t.bulanNo] || t.bulan} ${t.tahun}`,
+        kind: 'tx',
+      });
+    }
+  }
+  for (const s of stock) {
+    const yr = s.tahun || defaultYear;
+    const k = `stock|${yr}|${s.bulanNo}`;
+    if (!periodMap.has(k)) {
+      periodMap.set(k, {
+        tahun: yr,
+        bulanNo: s.bulanNo,
+        label: `${MONTH_SHORT[s.bulanNo] || s.bulan} ${yr}`,
+        kind: 'stock',
+      });
+    }
+  }
+  for (const si of sellingIn) {
+    const yr = si.tahun || defaultYear;
+    const k = `si|${yr}|${si.bulanNo}`;
+    if (!periodMap.has(k)) {
+      periodMap.set(k, {
+        tahun: yr,
+        bulanNo: si.bulanNo,
+        label: `${MONTH_SHORT[si.bulanNo] || si.bulan} ${yr}`,
+        kind: 'selling-in',
+      });
+    }
+  }
+  const detectedPeriods = Array.from(periodMap.values()).sort(
+    (a, b) => a.tahun * 100 + a.bulanNo - (b.tahun * 100 + b.bulanNo)
+  );
+
+  if (!pduAutoMatched) {
+    warnings.push('Nama distributor tidak terdeteksi otomatis — mohon cek pilihan PDU pada kartu pratinjau.');
+  }
   if (unknownProducts.size > 0) {
     warnings.push(`${unknownProducts.size} nama produk belum dikenali di Master PT Herbacore`);
   }
@@ -650,11 +756,13 @@ export async function parseExcelFile(
   return {
     fileName: file.name,
     detectedPdu,
+    pduAutoMatched,
     fileKind,
     sheetsFound: sheetNames,
     salesRowsParsed: transactions.length,
     stockRowsParsed: stock.length,
-    unknownProducts: Array.from(unknownProducts).slice(0, 10),
+    detectedPeriods,
+    unknownProducts: Array.from(unknownProducts).slice(0, 15),
     unknownUnits: Array.from(unknownUnits).slice(0, 10),
     warnings,
     transactions,
@@ -672,26 +780,27 @@ export function aggregatePduDataset(
   base: PduDataset,
   parsed: UploadParseResult
 ): PduDataset {
-  // Merge by month so uploading a single-month file (e.g., Desember) keeps prior months intact
-  // while re-uploading the same month replaces only that month cleanly.
+  // Merge by (tahun, bulanNo) so uploading a single-month file (e.g., Jan 2027) keeps
+  // prior months and prior years intact while re-uploading the exact same period replaces it.
+  const ymKey = (y: number | undefined, m: number) => `${y || 2026}-${m}`;
   const baseTx = base.rawTransactions || [];
-  const uploadedTxMonths = new Set(parsed.transactions.map((t) => t.bulanNo));
+  const uploadedTxKeys = new Set(parsed.transactions.map((t) => ymKey(t.tahun, t.bulanNo)));
   const tx =
     parsed.transactions.length > 0
-      ? [...baseTx.filter((t) => !uploadedTxMonths.has(t.bulanNo)), ...parsed.transactions]
+      ? [...baseTx.filter((t) => !uploadedTxKeys.has(ymKey(t.tahun, t.bulanNo))), ...parsed.transactions]
       : baseTx;
 
-  const uploadedStockMonths = new Set(parsed.stock.map((s) => s.bulanNo));
+  const uploadedStockKeys = new Set(parsed.stock.map((s) => ymKey(s.tahun, s.bulanNo)));
   const stock =
     parsed.stock.length > 0
-      ? [...base.stock.filter((s) => !uploadedStockMonths.has(s.bulanNo)), ...parsed.stock]
+      ? [...base.stock.filter((s) => !uploadedStockKeys.has(ymKey(s.tahun, s.bulanNo))), ...parsed.stock]
       : base.stock;
 
   const uploadedSi = parsed.sellingIn || [];
-  const uploadedSiMonths = new Set(uploadedSi.map((s) => s.bulanNo));
+  const uploadedSiKeys = new Set(uploadedSi.map((s) => ymKey(s.tahun, s.bulanNo)));
   const sellingIn =
     uploadedSi.length > 0
-      ? [...base.sellingInMonthly.filter((s) => !uploadedSiMonths.has(s.bulanNo)), ...uploadedSi]
+      ? [...base.sellingInMonthly.filter((s) => !uploadedSiKeys.has(ymKey(s.tahun, s.bulanNo))), ...uploadedSi]
       : base.sellingInMonthly;
 
   const hasSales = tx.length > 0;
@@ -736,9 +845,9 @@ export function aggregatePduDataset(
     }
   >();
 
-  const monthSet = new Set<number>();
+  const ymSet = new Set<number>();
   for (const row of tx) {
-    monthSet.add(row.bulanNo);
+    ymSet.add((row.tahun || 2026) * 100 + row.bulanNo);
     const key = `${row.kota}|${row.namaOutletStandar}`;
     let o = outletMap.get(key);
     if (!o) {
@@ -752,38 +861,50 @@ export function aggregatePduDataset(
         months: new Set(),
         fakturSet: new Set(),
         orderRows: 0,
-        firstMonth: row.bulanNo,
-        lastMonth: row.bulanNo,
+        firstMonth: (row.tahun || 2026) * 100 + row.bulanNo,
+        lastMonth: (row.tahun || 2026) * 100 + row.bulanNo,
         totalPcs: 0,
         totalKarton: 0,
         products: new Set(),
       };
       outletMap.set(key, o);
     }
-    o.months.add(row.bulanNo);
+    const rowYm = (row.tahun || 2026) * 100 + row.bulanNo;
+    o.months.add(rowYm);
     if (row.noFaktur) o.fakturSet.add(row.noFaktur);
     o.orderRows += 1;
-    o.firstMonth = Math.min(o.firstMonth, row.bulanNo);
-    o.lastMonth = Math.max(o.lastMonth, row.bulanNo);
+    o.firstMonth = Math.min(o.firstMonth, rowYm);
+    o.lastMonth = Math.max(o.lastMonth, rowYm);
     o.totalPcs += row.qtyPcs;
     o.totalKarton += row.karton;
     o.products.add(row.kodeProduk);
   }
 
-  const monthsSorted = Array.from(monthSet).sort((a, b) => a - b);
-  const maxMonth = monthsSorted[monthsSorted.length - 1] || 11;
-  const activeCutoff = Math.max(1, maxMonth - 2); // last 3 months = OA
+  const ymSorted = Array.from(ymSet).sort((a, b) => a - b);
+  const maxYm = ymSorted[ymSorted.length - 1] || 202611;
+  const maxMonth = maxYm % 100;
+  const activeCutoffYm = (() => {
+    const y = Math.floor(maxYm / 100);
+    const m = maxYm % 100;
+    const totalM = y * 12 + (m - 1) - 2; // 3 months window = OA
+    return Math.floor(totalM / 12) * 100 + (totalM % 12) + 1;
+  })();
 
-  const siByMonth = new Map<number, { pcs: number; karton: number }>();
+  const siByYm = new Map<number, { pcs: number; karton: number }>();
   for (const s of sellingIn) {
-    const prev = siByMonth.get(s.bulanNo) || { pcs: 0, karton: 0 };
+    const k = (s.tahun || 2026) * 100 + s.bulanNo;
+    const prev = siByYm.get(k) || { pcs: 0, karton: 0 };
     prev.pcs += s.qtyPcs;
     prev.karton += s.karton;
-    siByMonth.set(s.bulanNo, prev);
+    siByYm.set(k, prev);
   }
 
-  const monthly: MonthlySummaryRow[] = monthsSorted.map((mNo) => {
-    const mTx = tx.filter((t) => t.bulanNo === mNo);
+  const uniqueYearsCount = new Set(ymSorted.map((x) => Math.floor(x / 100))).size;
+
+  const rebuiltMonthly: MonthlySummaryRow[] = ymSorted.map((ym) => {
+    const yr = Math.floor(ym / 100);
+    const mNo = ym % 100;
+    const mTx = tx.filter((t) => (t.tahun || 2026) === yr && t.bulanNo === mNo);
     const byProductPcs: Record<string, number> = {};
     const byProductKarton: Record<string, number> = {};
     const outletInMonth = new Set<string>();
@@ -796,11 +917,13 @@ export function aggregatePduDataset(
       byProductPcs[r.kodeProduk] = (byProductPcs[r.kodeProduk] || 0) + r.qtyPcs;
       byProductKarton[r.kodeProduk] = Number(((byProductKarton[r.kodeProduk] || 0) + r.karton).toFixed(2));
     }
-    const newCount = Array.from(outletMap.values()).filter((o) => o.firstMonth === mNo).length;
-    const si = siByMonth.get(mNo) || { pcs: 0, karton: 0 };
+    const newCount = Array.from(outletMap.values()).filter((o) => o.firstMonth === ym).length;
+    const si = siByYm.get(ym) || { pcs: 0, karton: 0 };
+    const monthBaseLabel = (MONTH_SHORT[mNo] || String(mNo)).toUpperCase();
     return {
+      tahun: yr,
       bulanNo: mNo,
-      bulan: (MONTH_SHORT[mNo] || String(mNo)).toUpperCase(),
+      bulan: monthBaseLabel,
       realisasiPcs: Math.round(pcs),
       realisasiKarton: Number(ktn.toFixed(2)),
       outletOrder: outletInMonth.size,
@@ -810,6 +933,33 @@ export function aggregatePduDataset(
       selisihSiPduKarton: Number((si.karton - ktn).toFixed(2)),
       byProductPcs,
       byProductKarton,
+    };
+  });
+
+  // Keep snapshot/prior monthly summary rows whose (tahun, bulanNo) were not uploaded in this batch
+  const mergedMonthlyMap = new Map<number, MonthlySummaryRow>();
+  for (const m of base.monthly) {
+    const keyStr = ymKey(m.tahun, m.bulanNo);
+    if (baseTx.length === 0 && !uploadedTxKeys.has(keyStr)) {
+      const yr = m.tahun || 2026;
+      mergedMonthlyMap.set(yr * 100 + m.bulanNo, { ...m, tahun: yr });
+    }
+  }
+  for (const m of rebuiltMonthly) {
+    const yr = m.tahun || 2026;
+    mergedMonthlyMap.set(yr * 100 + m.bulanNo, { ...m, tahun: yr });
+  }
+  const allMergedYm = Array.from(mergedMonthlyMap.keys()).sort((a, b) => a - b);
+  const allYearsCount = new Set(allMergedYm.map((x) => Math.floor(x / 100))).size;
+  const monthly: MonthlySummaryRow[] = allMergedYm.map((ym) => {
+    const row = mergedMonthlyMap.get(ym)!;
+    const yr = Math.floor(ym / 100);
+    const mNo = ym % 100;
+    const monthBaseLabel = (MONTH_SHORT[mNo] || String(mNo)).toUpperCase();
+    return {
+      ...row,
+      tahun: yr,
+      bulan: allYearsCount > 1 ? `${monthBaseLabel} ${String(yr).slice(-2)}` : monthBaseLabel,
     };
   });
 
@@ -880,8 +1030,8 @@ export function aggregatePduDataset(
 
   // OA / Dormant / Repeat stats
   const allOutlets = Array.from(outletMap.values());
-  const oaCount = allOutlets.filter((o) => o.lastMonth >= activeCutoff).length;
-  const dormantList = allOutlets.filter((o) => o.lastMonth < activeCutoff);
+  const oaCount = allOutlets.filter((o) => o.lastMonth >= activeCutoffYm).length;
+  const dormantList = allOutlets.filter((o) => o.lastMonth < activeCutoffYm);
   const repeatList = allOutlets.filter((o) => Math.max(o.fakturSet.size, o.months.size) >= 2);
 
   const bucketsDef = [
@@ -908,18 +1058,29 @@ export function aggregatePduDataset(
   const dormantTop: DormantOutletItem[] = dormantList
     .sort((a, b) => b.totalPcs - a.totalPcs)
     .slice(0, 18)
-    .map((o) => ({
-      pduId,
-      idOutlet: o.id,
-      namaOutlet: o.nama,
-      kota: o.kota,
-      tipe: o.tipe,
-      sales: o.sales,
-      bulanTerakhir: MONTH_SHORT[o.lastMonth] || String(o.lastMonth),
-      totalPcs: Math.round(o.totalPcs),
-      totalKarton: Number(o.totalKarton.toFixed(2)),
-      prioritas: o.totalPcs >= 120 || o.tipe === 'PBF/Grosir' ? 'TINGGI' : o.totalPcs >= 24 ? 'SEDANG' : 'RENDAH',
-    }));
+    .map((o) => {
+      const lastM = o.lastMonth % 100;
+      const lastY = Math.floor(o.lastMonth / 100);
+      const maxY = Math.floor(maxYm / 100);
+      const maxM = maxYm % 100;
+      const bulanIdle = Math.max(0, (maxY - lastY) * 12 + (maxM - lastM));
+      return {
+        pduId,
+        idOutlet: o.id,
+        namaOutlet: o.nama,
+        kota: o.kota,
+        tipe: o.tipe,
+        sales: o.sales,
+        bulanTerakhir:
+          uniqueYearsCount > 1
+            ? `${MONTH_SHORT[lastM] || lastM} ${String(lastY).slice(-2)}`
+            : MONTH_SHORT[lastM] || String(lastM),
+        bulanIdle,
+        totalPcs: Math.round(o.totalPcs),
+        totalKarton: Number(o.totalKarton.toFixed(2)),
+        prioritas: o.totalPcs >= 120 || o.tipe === 'PBF/Grosir' ? 'TINGGI' : o.totalPcs >= 24 ? 'SEDANG' : 'RENDAH',
+      };
+    });
 
   const repeatTop: TopRepeatOutlet[] = repeatList
     .sort((a, b) => b.totalPcs - a.totalPcs)
@@ -948,7 +1109,7 @@ export function aggregatePduDataset(
     s.totalPcs += Math.round(o.totalPcs);
     s.totalKarton = Number((s.totalKarton + o.totalKarton).toFixed(2));
     s.outletCount += 1;
-    if (o.lastMonth < activeCutoff) s.dormantCount += 1;
+    if (o.lastMonth < activeCutoffYm) s.dormantCount += 1;
   }
 
   // Channel split
@@ -966,8 +1127,19 @@ export function aggregatePduDataset(
       ? parsed.resmiOutlets.length
       : base.outletResmi;
 
-  const firstMonthLabel = MONTH_SHORT[monthsSorted[0]] || '';
-  const lastMonthLabel = MONTH_SHORT[maxMonth] || '';
+  const firstYm = allMergedYm[0] || ymSorted[0] || maxYm;
+  const lastYm = allMergedYm[allMergedYm.length - 1] || maxYm;
+  const firstYear = Math.floor(firstYm / 100);
+  const firstMonthLabel = MONTH_SHORT[firstYm % 100] || '';
+  const lastYear = Math.floor(lastYm / 100);
+  const lastMonthLabel = MONTH_SHORT[lastYm % 100] || MONTH_SHORT[maxMonth] || '';
+
+  const periodLabel =
+    firstYm === lastYm
+      ? `${firstMonthLabel} ${firstYear}`
+      : firstYear === lastYear
+      ? `${firstMonthLabel} – ${lastMonthLabel} ${lastYear}`
+      : `${firstMonthLabel} ${firstYear} – ${lastMonthLabel} ${lastYear}`;
 
   return {
     pduId,
@@ -978,7 +1150,7 @@ export function aggregatePduDataset(
     hasStockData: stock.length > 0,
     hasSellingInData: sellingIn.length > 0,
     hasMasterResmi: totalResmi > 0,
-    periodLabel: firstMonthLabel === lastMonthLabel ? `${firstMonthLabel} 2026` : `${firstMonthLabel} – ${lastMonthLabel} 2026`,
+    periodLabel,
     outletResmi: totalResmi,
     totalOutletTransaksi: allOutlets.length,
     outletAktif: oaCount,
@@ -1038,6 +1210,7 @@ export function exportConsolidatedMasterExcel(datasets: Record<PduId, PduDataset
   const stockRows = Object.values(datasets).flatMap((d) =>
     d.stock.map((s) => ({
       Distributor: PDU_MAP[d.pduId].nama,
+      Tahun: s.tahun || 2026,
       Bulan: s.bulan,
       'Kode Produk': s.kodeProduk,
       'Nama Produk': PRODUCT_MAP[s.kodeProduk]?.nama || s.kodeProduk,
@@ -1089,6 +1262,7 @@ export function exportConsolidatedMasterExcel(datasets: Record<PduId, PduDataset
   const txRows = Object.values(datasets).flatMap((d) =>
     (d.rawTransactions || []).slice(0, 30000).map((t) => ({
       Distributor: PDU_MAP[t.pduId].nama,
+      Tahun: t.tahun || 2026,
       Bulan: t.bulan,
       Tanggal: t.tanggal,
       'No Faktur': t.noFaktur,

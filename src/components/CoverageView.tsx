@@ -14,7 +14,7 @@ import { DisplayUnit, PduId } from '../types/data';
 import { fmtCompact, fmtDec, fmtInt, fmtPct, unitSuffix } from '../lib/format';
 import IndonesiaMap3D from './IndonesiaMap3D';
 import { AnimatedNumber } from './Chart3DVisuals';
-import ThreeBarChart3D, { ThreeBarDatum } from './ThreeBarChart3D';
+import InteractiveColumn3D, { Column3DDatum } from './InteractiveColumn3D';
 
 interface CoverageViewProps {
   metrics: CombinedViewMetrics;
@@ -58,21 +58,42 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
         .map((c) => ({
           kota: c.kota.length > 8 ? `${c.kota.slice(0, 7)}…` : c.kota,
           fullKota: c.kota,
+          provinsi: c.provinsi,
+          outlet: c.totalOutlet,
+          outletResmi: c.outletResmi,
+          coveragePct: c.coveragePct,
+          repeatPct: c.repeatPct,
           value: unit === 'karton' ? c.totalKarton : c.totalPcs,
         })),
     [metrics.cities, unit]
   );
 
-  const threeCityData: ThreeBarDatum[] = useMemo(
-    () =>
-      topVolumeCities.map((c, idx) => ({
+  const threeCityData: Column3DDatum[] = useMemo(() => {
+    const sumTop = topVolumeCities.reduce((a, b) => a + b.value, 0);
+    return topVolumeCities.map((c, idx) => {
+      const share = sumTop > 0 ? (c.value / sumTop) * 100 : 0;
+      return {
         label: c.kota,
-        fullLabel: c.fullKota,
+        fullLabel: `${c.fullKota} (${c.provinsi})`,
         highlight: idx === 0,
         values: { volume: c.value },
-      })),
-    [topVolumeCities]
-  );
+        meta: [
+          { label: 'Porsi Top 10', value: fmtPct(share, 1), tone: 'teal' },
+          { label: 'Outlet', value: `${fmtInt(c.outlet)}${c.outletResmi > 0 ? `/${fmtInt(c.outletResmi)}` : ''}`, tone: 'slate' },
+          ...(c.coveragePct !== null
+            ? [
+                {
+                  label: 'Cakupan',
+                  value: fmtPct(c.coveragePct, 0),
+                  tone: (c.coveragePct >= 65 ? 'teal' : c.coveragePct < 30 ? 'rose' : 'amber') as 'teal' | 'rose' | 'amber',
+                },
+              ]
+            : []),
+        ],
+        insight: `${c.fullKota} berada di peringkat #${idx + 1} dengan ${fmtInt(c.outlet)} outlet aktif dan tingkat repeat order ${fmtPct(c.repeatPct, 1)}.`,
+      };
+    });
+  }, [topVolumeCities]);
 
   const stats = useMemo(() => {
     const withResmi = metrics.cities.filter((c) => c.coveragePct !== null);
@@ -88,39 +109,59 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
 
   const getTileStyle = (pct: number | null) => {
     if (pct === null)
-      return { bg: 'bg-[#F1F5F9]', border: 'border-[#CBD5E1]', text: 'text-[#475569]', label: 'Luar Resmi' };
+      return {
+        bg: 'bg-[#F1F5F9] dark:bg-surface-muted',
+        border: 'border-[#CBD5E1] dark:border-hairline',
+        text: 'text-[#475569] dark:text-ink-soft',
+        label: 'Luar Resmi',
+      };
     if (pct > 100)
-      return { bg: 'bg-[#EFF6FF]', border: 'border-[#3B82F6]', text: 'text-[#1D4ED8]', label: '>100% Cek Master' };
+      return {
+        bg: 'bg-[#EFF6FF] dark:bg-blue-950/45',
+        border: 'border-[#3B82F6] dark:border-blue-500/60',
+        text: 'text-[#1D4ED8] dark:text-blue-300',
+        label: '>100% Cek Master',
+      };
     if (pct >= 65)
-      return { bg: 'bg-[#E6F4F1]', border: 'border-[#0F766E]', text: 'text-[#0F766E]', label: 'Kuat' };
+      return { bg: 'bg-accent-soft', border: 'border-accent-text', text: 'text-accent-text', label: 'Kuat' };
     if (pct >= 30)
-      return { bg: 'bg-[#FFFBEB]', border: 'border-[#D97706]', text: 'text-[#B45309]', label: 'Sedang' };
-    return { bg: 'bg-[#FEF2F2]', border: 'border-[#DC2626]', text: 'text-[#B91C1C]', label: 'Rendah' };
+      return {
+        bg: 'bg-[#FFFBEB] dark:bg-amber-950/40',
+        border: 'border-[#D97706] dark:border-amber-500/55',
+        text: 'text-[#B45309] dark:text-amber-300',
+        label: 'Sedang',
+      };
+    return {
+      bg: 'bg-[#FEF2F2] dark:bg-red-950/40',
+      border: 'border-[#DC2626] dark:border-red-500/55',
+      text: 'text-[#B91C1C] dark:text-red-300',
+      label: 'Rendah',
+    };
   };
 
   const getAvailColor = (pct: number | null) => {
-    if (pct === null) return 'bg-[#E2E8E5] text-[#64756D]';
-    if (pct === 0) return 'bg-[#FEE2E2] text-[#B91C1C]';
-    if (pct < 20) return 'bg-[#FFEDD5] text-[#C2410C]';
-    if (pct < 45) return 'bg-[#FEF3C7] text-[#B45309]';
-    if (pct < 70) return 'bg-[#CCFBF1] text-[#0F766E]';
-    return 'bg-[#0F766E] text-white';
+    if (pct === null) return 'bg-surface-muted text-ink-muted';
+    if (pct === 0) return 'bg-[#FEE2E2] text-[#B91C1C] dark:bg-red-950/50 dark:text-red-300';
+    if (pct < 20) return 'bg-[#FFEDD5] text-[#C2410C] dark:bg-orange-950/50 dark:text-orange-300';
+    if (pct < 45) return 'bg-[#FEF3C7] text-[#B45309] dark:bg-amber-950/50 dark:text-amber-300';
+    if (pct < 70) return 'bg-[#CCFBF1] text-accent-text dark:bg-accent-soft dark:text-accent-text';
+    return 'bg-accent text-on-accent';
   };
 
   if (metrics.cities.length === 0) {
     return (
-      <div className="report-reveal bg-white rounded-2xl border border-[#E2E8E5] p-12 text-center">
-        <MapPin className="w-8 h-8 text-[#0F766E] mx-auto mb-3" />
-        <h2 className="font-display text-xl font-bold text-[#14261E]">
+      <div className="report-reveal bg-surface rounded-2xl border border-hairline p-12 text-center">
+        <MapPin className="w-8 h-8 text-accent-text mx-auto mb-3" />
+        <h2 className="font-display text-xl font-bold text-ink">
           Belum ada data wilayah untuk filter ini
         </h2>
-        <p className="text-sm text-[#64756D] mt-1 max-w-md mx-auto">
+        <p className="text-sm text-ink-muted mt-1 max-w-md mx-auto">
           Upload file Excel transaksi PDU (Binaya, Bouty, Parama, atau DJS) untuk menampilkan peta infografis cakupan kota dan availability produk.
         </p>
         <button
           type="button"
           onClick={() => onOpenUpload()}
-          className="mt-5 px-5 py-2.5 rounded-lg bg-[#14261E] text-white text-sm font-semibold hover:bg-[#0F766E] transition-colors cursor-pointer"
+          className="mt-5 px-5 py-2.5 rounded-lg bg-hero text-white text-sm font-semibold hover:bg-accent transition-colors cursor-pointer"
         >
           Upload Excel Wilayah
         </button>
@@ -132,15 +173,15 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
     <div className="space-y-6">
       <div className="report-reveal flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#14261E]">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
             Peta Cakupan & Availability Wilayah
           </h1>
-          <p className="text-sm text-[#64756D] mt-1">
+          <p className="text-sm text-ink-muted mt-1">
             Visualisasi peta 3D & kotak per kota — merah perlu penetrasi, hijau sudah kuat, biru melebihi data resmi
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-[#E2E8E5] rounded-lg">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-surface border border-hairline rounded-lg">
           {[
             { id: 'all', label: `Semua (${stats.totalKota})` },
             { id: 'low', label: `Rendah (${stats.low})` },
@@ -153,7 +194,7 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
               type="button"
               onClick={() => setFilter(btn.id as CoverageFilter)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                filter === btn.id ? 'bg-[#14261E] text-white' : 'text-[#52655C] hover:text-[#14261E]'
+                filter === btn.id ? 'bg-hero text-white' : 'text-ink-soft hover:text-ink'
               }`}
             >
               {btn.label}
@@ -174,36 +215,36 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
 
       {/* Animated Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4">
-          <p className="text-xs text-[#64756D]">Kota / Kabupaten</p>
-          <p className="font-num text-2xl font-bold text-[#14261E] mt-1">
+        <div className="report-reveal report-card-3d bg-surface rounded-xl border border-hairline p-4">
+          <p className="text-xs text-ink-muted">Kota / Kabupaten</p>
+          <p className="stat-val-3d font-num text-2xl font-bold text-ink mt-1">
             <AnimatedNumber value={stats.totalKota} />
           </p>
         </div>
         <div
-          className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4"
+          className="report-reveal report-card-3d bg-surface rounded-xl border border-hairline p-4"
           style={{ ['--reveal-delay' as string]: '60ms' }}
         >
-          <p className="text-xs text-[#0F766E] font-medium">Penetrasi Kuat (≥65%)</p>
-          <p className="font-num text-2xl font-bold text-[#0F766E] mt-1">
+          <p className="text-xs text-accent-text font-medium">Penetrasi Kuat (≥65%)</p>
+          <p className="stat-val-3d font-num text-2xl font-bold text-accent-text mt-1">
             <AnimatedNumber value={stats.high} />
           </p>
         </div>
         <div
-          className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4"
+          className="report-reveal report-card-3d bg-surface rounded-xl border border-hairline p-4"
           style={{ ['--reveal-delay' as string]: '120ms' }}
         >
           <p className="text-xs text-[#DC2626] font-medium">Perlu Garapan (&lt;30%)</p>
-          <p className="font-num text-2xl font-bold text-[#DC2626] mt-1">
+          <p className="stat-val-3d font-num text-2xl font-bold text-[#DC2626] mt-1">
             <AnimatedNumber value={stats.low} />
           </p>
         </div>
         <div
-          className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4"
+          className="report-reveal report-card-3d bg-surface rounded-xl border border-hairline p-4"
           style={{ ['--reveal-delay' as string]: '180ms' }}
         >
           <p className="text-xs text-[#1D4ED8] font-medium">Melebihi Outlet Resmi</p>
-          <p className="font-num text-2xl font-bold text-[#1D4ED8] mt-1">
+          <p className="stat-val-3d font-num text-2xl font-bold text-[#1D4ED8] mt-1">
             <AnimatedNumber value={stats.anomaly} />
           </p>
         </div>
@@ -212,7 +253,7 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
       {/* Province Filter */}
       {provinces.length > 1 && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-[#64756D] mr-1">Provinsi:</span>
+          <span className="text-xs text-ink-muted mr-1">Provinsi:</span>
           {['all', ...provinces].map((prov) => (
             <button
               key={prov}
@@ -220,8 +261,8 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
               onClick={() => setSelectedProv(prov)}
               className={`px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 selectedProv === prov
-                  ? 'bg-[#0F766E] text-white'
-                  : 'bg-white border border-[#E2E8E5] text-[#52655C] hover:text-[#14261E]'
+                  ? 'bg-accent text-on-accent'
+                  : 'bg-surface border border-hairline text-ink-soft hover:text-ink'
               }`}
             >
               {prov === 'all' ? 'Semua' : prov}
@@ -234,19 +275,19 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
       <div className="report-reveal space-y-3" style={{ ['--reveal-delay' as string]: '180ms' }}>
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
           <div>
-            <h2 className="font-display text-lg font-bold text-[#14261E]">
+            <h2 className="font-display text-lg font-bold text-ink">
               Top 10 Kota Penyumbang Volume ({suffix})
             </h2>
-            <p className="text-xs text-[#64756D]">
+            <p className="text-xs text-ink-muted">
               Distribusi konsentrasi penjualan tertinggi — kota nomor 1 disorot emas
             </p>
           </div>
-          <div className="flex items-center gap-0.5 p-1 bg-white border border-[#E2E8E5] rounded-lg">
+          <div className="flex items-center gap-0.5 p-1 bg-surface border border-hairline rounded-lg">
             <button
               type="button"
               onClick={() => setCityChartView('3d')}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                cityChartView === '3d' ? 'bg-[#0F766E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+                cityChartView === '3d' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'
               }`}
             >
               <Box className="w-3.5 h-3.5" /> Skyline 3D
@@ -255,7 +296,7 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
               type="button"
               onClick={() => setCityChartView('2d')}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                cityChartView === '2d' ? 'bg-[#14261E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+                cityChartView === '2d' ? 'bg-hero text-white' : 'text-ink-muted hover:text-ink'
               }`}
             >
               <BarChart3 className="w-3.5 h-3.5" /> 2D
@@ -264,16 +305,17 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
         </div>
 
         {cityChartView === '3d' ? (
-          <ThreeBarChart3D
+          <InteractiveColumn3D
             data={threeCityData}
-            series={[{ key: 'volume', label: `Volume (${suffix})`, color: '#14B8A6' }]}
+            series={[{ key: 'volume', label: `Volume (${suffix})`, color: '#0F766E' }]}
             mode="grouped"
             unitLabel={suffix}
             isDecimal={unit === 'karton'}
-            height={340}
+            height={270}
+            subtitle="Klik gedung kota 3D untuk melihat porsi volume, cakupan & repeat order"
           />
         ) : (
-          <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6">
+          <div className="bg-surface rounded-2xl border border-hairline p-6">
             <div className="h-[280px] w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={topVolumeCities} layout="vertical" margin={{ top: 0, right: 20, left: 20, bottom: 0 }}>
@@ -316,14 +358,14 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
 
       {/* Infographic City Tile Map (NO TABLE!) */}
       <div
-        className="report-reveal bg-white rounded-2xl border border-[#E2E8E5] p-6"
+        className="report-reveal bg-surface rounded-2xl border border-hairline p-6"
         style={{ ['--reveal-delay' as string]: '220ms' }}
       >
         <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-          <h2 className="font-display text-lg font-bold text-[#14261E]">
+          <h2 className="font-display text-lg font-bold text-ink">
             Grid Cakupan & Availability Produk per Kota
           </h2>
-          <div className="flex items-center gap-3 text-[11px] text-[#64756D]">
+          <div className="flex items-center gap-3 text-[11px] text-ink-muted">
             <span>KSD = Kapsida</span>
             <span>·</span>
             <span>KHS = Kapsida HS</span>
@@ -343,8 +385,8 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-[#14261E] truncate">{c.kota}</h3>
-                    <p className="text-[11px] text-[#52655C]">{c.provinsi}</p>
+                    <h3 className="text-sm font-bold text-ink truncate">{c.kota}</h3>
+                    <p className="text-[11px] text-ink-soft">{c.provinsi}</p>
                   </div>
                   <div className="text-right shrink-0">
                     <p className={`font-num text-lg font-bold leading-none ${tile.text}`}>
@@ -355,7 +397,7 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between text-[11px] text-[#334155] mb-1">
+                  <div className="flex items-center justify-between text-[11px] text-ink-soft mb-1">
                     <span className="font-num font-semibold">
                       {c.totalOutlet}
                       {c.outletResmi > 0 ? ` / ${c.outletResmi} outlet` : ' outlet'}
@@ -411,7 +453,7 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
         </div>
 
         {stats.anomaly > 0 && (
-          <div className="mt-5 pt-4 border-t border-[#EFF3F1] flex items-center gap-2 text-xs text-[#1D4ED8]">
+          <div className="mt-5 pt-4 border-t border-divider flex items-center gap-2 text-xs text-[#1D4ED8]">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>
               Kota dengan cakupan &gt;100% menunjukkan ada outlet aktif bertransaksi yang belum masuk di daftar Master Outlet Resmi.

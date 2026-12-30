@@ -124,6 +124,53 @@ export const PRODUCT_MAP: Record<string, ProductMaster> = Object.fromEntries(
   PRODUCT_MASTER.map((p) => [p.kode, p])
 );
 
+export type HerbalCategoryId = 'all' | 'kapsida' | 'nitasan' | 'ambesir' | 'salep-velpo';
+
+export interface HerbalCategoryDef {
+  id: HerbalCategoryId;
+  label: string;
+  desc: string;
+  skuCodes: string[];
+}
+
+export const HERBAL_CATEGORIES: HerbalCategoryDef[] = [
+  {
+    id: 'all',
+    label: 'Semua Produk',
+    desc: 'Seluruh 9 SKU Master PT Herbacore',
+    skuCodes: PRODUCT_MASTER.map((p) => p.kode),
+  },
+  {
+    id: 'kapsida',
+    label: 'Kapsida',
+    desc: 'Seri pembersih darah & kesehatan kulit',
+    skuCodes: ['K05BT', 'K09BL', 'K09BT60'],
+  },
+  {
+    id: 'nitasan',
+    label: 'Nitasan',
+    desc: 'Seri kesehatan wanita & vitalitas',
+    skuCodes: ['H01BS', 'H14BT50'],
+  },
+  {
+    id: 'ambesir',
+    label: 'Ambesir',
+    desc: 'Seri perawatan wasir herbal',
+    skuCodes: ['K08BT12', 'K08BT24'],
+  },
+  {
+    id: 'salep-velpo',
+    label: 'Salep & Velpo',
+    desc: 'Perawatan kulit topikal & varian khusus',
+    skuCodes: ['K07POT7', 'K04BT'],
+  },
+];
+
+export function getSkuCategoryLabel(kode: string): string {
+  const found = HERBAL_CATEGORIES.find((c) => c.id !== 'all' && c.skuCodes.includes(kode));
+  return found ? found.label : 'Lainnya';
+}
+
 export const PDU_PROFILES: PduProfile[] = [
   {
     id: 'bina-mitra',

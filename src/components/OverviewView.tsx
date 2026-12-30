@@ -35,7 +35,8 @@ import {
 } from '../lib/format';
 import { PDU_PROFILES } from '../data/masterData';
 import { AnimatedNumber, Donut3DChart } from './Chart3DVisuals';
-import ThreeBarChart3D, { ThreeBarDatum, ThreeBarSeries } from './ThreeBarChart3D';
+import InteractiveColumn3D, { Column3DDatum, Column3DSeries } from './InteractiveColumn3D';
+import TargetAchievementPanel from './TargetAchievementPanel';
 
 interface OverviewViewProps {
   metrics: CombinedViewMetrics;
@@ -119,10 +120,10 @@ export default function OverviewView({
       ?.bulan.slice(0, 3);
   }, [metrics.selectedMonth, metrics.allMonthly]);
 
-  // 3D series config for Multi-Month comparison
+  // 3D series config for Multi-Month comparison (click-to-inspect isometric columns)
   const trend3DConfig = useMemo((): {
-    series: ThreeBarSeries[];
-    data: ThreeBarDatum[];
+    series: Column3DSeries[];
+    data: Column3DDatum[];
     mode: 'grouped' | 'stacked';
     unitText: string;
     isDec: boolean;
@@ -133,10 +134,10 @@ export default function OverviewView({
         unitText: suffix,
         isDec: unit === 'karton',
         series: [
-          { key: 'kapsida', label: 'Kapsida', color: '#14B8A6' },
-          { key: 'nitasan', label: 'Nitasan', color: '#F59E0B' },
-          { key: 'ambesir', label: 'Ambesir', color: '#A78BFA' },
-          { key: 'salepVelpo', label: 'Salep & Velpo', color: '#38BDF8' },
+          { key: 'kapsida', label: 'Kapsida', color: '#0F766E' },
+          { key: 'nitasan', label: 'Nitasan', color: '#D97706' },
+          { key: 'ambesir', label: 'Ambesir', color: '#7C3AED' },
+          { key: 'salepVelpo', label: 'Salep & Velpo', color: '#0284C7' },
         ],
         data: comparisonData.map((r) => ({
           label: r.bulan,
@@ -158,14 +159,24 @@ export default function OverviewView({
         isDec: false,
         series: [
           { key: 'outletOrder', label: 'Outlet Order', color: '#64748B' },
-          { key: 'newOutlet', label: 'Outlet Baru', color: '#14B8A6' },
+          { key: 'newOutlet', label: 'Outlet Baru', color: '#0F766E' },
         ],
-        data: comparisonData.map((r) => ({
-          label: r.bulan,
-          fullLabel: r.bulanFull,
-          highlight: metrics.selectedMonth === r.bulanNo,
-          values: { outletOrder: r.outletOrder, newOutlet: r.newOutlet },
-        })),
+        data: comparisonData.map((r) => {
+          const newRatio = r.outletOrder > 0 ? (r.newOutlet / r.outletOrder) * 100 : 0;
+          return {
+            label: r.bulan,
+            fullLabel: r.bulanFull,
+            highlight: metrics.selectedMonth === r.bulanNo,
+            values: { outletOrder: r.outletOrder, newOutlet: r.newOutlet },
+            meta: [
+              { label: 'Rasio Baru', value: fmtPct(newRatio, 1), tone: 'teal' },
+            ],
+            insight:
+              r.outletOrder > 0
+                ? `${fmtInt(r.newOutlet)} dari ${fmtInt(r.outletOrder)} outlet yang berbelanja di ${r.bulanFull} adalah outlet baru (${fmtPct(newRatio, 1)}).`
+                : `Belum ada transaksi outlet pada ${r.bulanFull}.`,
+          };
+        }),
       };
     }
     return {
@@ -173,15 +184,39 @@ export default function OverviewView({
       unitText: suffix,
       isDec: unit === 'karton',
       series: [
-        { key: 'sellingIn', label: 'Selling-In', color: '#64748B' },
-        { key: 'realisasi', label: 'Realisasi PDU', color: '#14B8A6' },
+        { key: 'sellingIn', label: 'Selling-In', color: '#94A3B8' },
+        { key: 'realisasi', label: 'Realisasi PDU', color: '#0F766E' },
       ],
-      data: comparisonData.map((r) => ({
-        label: r.bulan,
-        fullLabel: r.bulanFull,
-        highlight: metrics.selectedMonth === r.bulanNo,
-        values: { sellingIn: r.sellingIn, realisasi: r.realisasi },
-      })),
+      data: comparisonData.map((r) => {
+        const gap = r.sellingIn - r.realisasi;
+        const absorption = r.sellingIn > 0 ? (r.realisasi / r.sellingIn) * 100 : null;
+        return {
+          label: r.bulan,
+          fullLabel: r.bulanFull,
+          highlight: metrics.selectedMonth === r.bulanNo,
+          values: { sellingIn: r.sellingIn, realisasi: r.realisasi },
+          meta: [
+            ...(r.momPct !== null
+              ? [
+                  {
+                    label: 'MoM',
+                    value: `${r.momPct >= 0 ? '+' : ''}${fmtPct(r.momPct, 1)}`,
+                    tone: (r.momPct >= 0 ? 'teal' : 'rose') as 'teal' | 'rose',
+                  },
+                ]
+              : []),
+            ...(absorption !== null
+              ? [{ label: 'Serapan SI', value: fmtPct(absorption, 0), tone: 'slate' as const }]
+              : []),
+          ],
+          insight:
+            r.sellingIn > 0
+              ? gap >= 0
+                ? `Selisih stok jalur masuk +${unit === 'karton' ? fmtDec(gap, 1) : fmtInt(gap)} ${suffix} (Selling-In lebih tinggi dari realisasi keluar).`
+                : `Penyerapan pasar kuat: realisasi keluar melebihi pasokan Selling-In sebesar ${unit === 'karton' ? fmtDec(Math.abs(gap), 1) : fmtInt(Math.abs(gap))} ${suffix}.`
+              : `Realisasi bulan ${r.bulanFull} sebesar ${unit === 'karton' ? fmtDec(r.realisasi, 1) : fmtInt(r.realisasi)} ${suffix}.`,
+        };
+      }),
     };
   }, [chartMode, comparisonData, metrics.selectedMonth, suffix, unit]);
 
@@ -193,17 +228,41 @@ export default function OverviewView({
 
   const stockChartData = metrics.stockByPdu.map((s) => ({
     name: s.shortName,
+    fullName: s.nama,
     pduId: s.pduId,
     oct: unit === 'karton' ? s.octKarton : s.octPcs,
     nov: unit === 'karton' ? s.novKarton : s.novPcs,
+    deltaPct: s.deltaPct,
     color: s.color,
   }));
 
-  const stock3DData: ThreeBarDatum[] = stockChartData.map((s) => ({
-    label: s.name,
-    fullLabel: s.name,
-    values: { oct: s.oct, nov: s.nov },
-  }));
+  const stock3DData: Column3DDatum[] = stockChartData.map((s) => {
+    const diff = s.nov - s.oct;
+    const isDrop = s.deltaPct !== null && s.deltaPct < -25;
+    return {
+      label: s.name,
+      fullLabel: s.fullName,
+      values: { oct: s.oct, nov: s.nov },
+      meta:
+        s.deltaPct !== null
+          ? [
+              {
+                label: 'Perubahan',
+                value: `${s.deltaPct >= 0 ? '+' : ''}${fmtPct(s.deltaPct, 1)}`,
+                tone: isDrop ? 'rose' : s.deltaPct >= 0 ? 'teal' : 'amber',
+              },
+            ]
+          : undefined,
+      insight:
+        s.oct > 0
+          ? isDrop
+            ? `Stok ${s.fullName} turun tajam ${fmtPct(Math.abs(s.deltaPct || 0), 1)} (${unit === 'karton' ? fmtDec(diff, 1) : fmtInt(diff)} ${suffix}) — prioritaskan pengiriman ulang (PO).`
+            : diff >= 0
+            ? `Stok ${s.fullName} bertambah ${unit === 'karton' ? fmtDec(diff, 1) : fmtInt(diff)} ${suffix} dibanding bulan sebelumnya.`
+            : `Stok ${s.fullName} terserap ${unit === 'karton' ? fmtDec(Math.abs(diff), 1) : fmtInt(Math.abs(diff))} ${suffix} dan masih dalam kondisi terkendali.`
+          : `Stok terbaru ${s.fullName} tercatat ${unit === 'karton' ? fmtDec(s.nov, 1) : fmtInt(s.nov)} ${suffix}.`,
+    };
+  });
 
   const lowCoverageCities = metrics.cities
     .filter((c) => c.coveragePct !== null && c.coveragePct < 25)
@@ -221,7 +280,7 @@ export default function OverviewView({
   return (
     <div className="space-y-6">
       {/* FOCAL ANCHOR: Dark Executive Infographic Hero Strip with subtle live glow */}
-      <section className="report-reveal report-hero-shimmer rounded-2xl bg-[#14261E] text-white p-6 sm:p-8 relative">
+      <section className="report-reveal report-hero-shimmer report-card-3d-subtle rounded-2xl bg-hero text-white p-6 sm:p-8 relative">
         <div
           aria-hidden="true"
           className="report-orb-a pointer-events-none absolute -top-20 -right-16 w-72 h-72 rounded-full bg-emerald-500/20 blur-3xl"
@@ -260,9 +319,9 @@ export default function OverviewView({
 
           {/* 4 Bold Animated KPI Numerals inside Hero */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8 pt-6">
-            <div>
+            <div className="hero-stat-3d">
               <p className="text-xs text-emerald-100/70">Realisasi Penjualan</p>
-              <p className="mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              <p className="stat-val-3d mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 {metrics.totalRealisasiPcs > 0 ? (
                   <AnimatedNumber
                     value={unit === 'karton' ? metrics.totalRealisasiKarton : metrics.totalRealisasiPcs}
@@ -282,9 +341,9 @@ export default function OverviewView({
               </p>
             </div>
 
-            <div>
+            <div className="hero-stat-3d">
               <p className="text-xs text-emerald-100/70">Selling-In (Netto)</p>
-              <p className="mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              <p className="stat-val-3d mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 {metrics.totalSellingInNetto > 0 ? (
                   <AnimatedNumber
                     value={metrics.totalSellingInNetto}
@@ -301,9 +360,9 @@ export default function OverviewView({
               </p>
             </div>
 
-            <div>
+            <div className="hero-stat-3d">
               <p className="text-xs text-emerald-100/70">Cakupan Outlet</p>
-              <p className="mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              <p className="stat-val-3d mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 {metrics.coveragePct !== null ? (
                   <AnimatedNumber
                     value={metrics.coveragePct}
@@ -322,9 +381,9 @@ export default function OverviewView({
               </p>
             </div>
 
-            <div>
+            <div className="hero-stat-3d">
               <p className="text-xs text-emerald-100/70">Sisa Stok Akhir</p>
-              <p className="mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              <p className="stat-val-3d mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 <AnimatedNumber
                   value={unit === 'karton' ? metrics.totalStockNovKarton : metrics.totalStockNovPcs}
                   formatter={(v) => (unit === 'karton' ? fmtDec(v, 1) : fmtCompact(v))}
@@ -358,11 +417,30 @@ export default function OverviewView({
         {PDU_PROFILES.map((p, idx) => {
           const d = datasets[p.id];
           const isSelected = selectedPdu === p.id;
-          const novMonth = d.stock.length > 0 ? Math.max(...d.stock.map((s) => s.bulanNo)) : 11;
-          const novPcs = d.stock.filter((s) => s.bulanNo === novMonth).reduce((a, b) => a + b.qtyPcs, 0);
-          const novKtn = d.stock.filter((s) => s.bulanNo === novMonth).reduce((a, b) => a + b.karton, 0);
-          const salesPcs = d.monthly.reduce((a, b) => a + b.realisasiPcs, 0);
-          const salesKtn = d.monthly.reduce((a, b) => a + b.realisasiKarton, 0);
+          const pduStockFiltered = d.stock.filter((s) =>
+            metrics.selectedYear === 'all' ? true : (s.tahun || 2026) === metrics.selectedYear
+          );
+          const stockYms = Array.from(
+            new Set(pduStockFiltered.map((s) => (s.tahun || 2026) * 100 + s.bulanNo))
+          ).sort((a, b) => a - b);
+          const targetYm =
+            metrics.selectedMonth !== 'all'
+              ? stockYms.filter((ym) => ym % 100 === metrics.selectedMonth).pop() ?? null
+              : stockYms[stockYms.length - 1] ?? null;
+          const latestStockRows =
+            targetYm !== null
+              ? pduStockFiltered.filter((s) => (s.tahun || 2026) * 100 + s.bulanNo === targetYm)
+              : [];
+          const novPcs = latestStockRows.reduce((a, b) => a + b.qtyPcs, 0);
+          const novKtn = latestStockRows.reduce((a, b) => a + b.karton, 0);
+
+          const pduMonthlyFiltered = d.monthly.filter(
+            (m) =>
+              (metrics.selectedYear === 'all' ? true : (m.tahun || 2026) === metrics.selectedYear) &&
+              (metrics.selectedMonth === 'all' ? true : m.bulanNo === metrics.selectedMonth)
+          );
+          const salesPcs = pduMonthlyFiltered.reduce((a, b) => a + b.realisasiPcs, 0);
+          const salesKtn = pduMonthlyFiltered.reduce((a, b) => a + b.realisasiKarton, 0);
           return (
             <button
               key={p.id}
@@ -371,35 +449,41 @@ export default function OverviewView({
               style={{ ['--reveal-delay' as string]: `${idx * 65}ms` }}
               className={`report-reveal report-card-3d text-left rounded-xl p-4 cursor-pointer border ${
                 isSelected
-                  ? 'bg-white border-[#0F766E] ring-1 ring-[#0F766E]'
-                  : 'bg-white border-[#E2E8E5] hover:border-[#94A89E]'
+                  ? 'bg-surface border-accent-text ring-1 ring-accent-text'
+                  : 'bg-surface border-hairline hover:border-accent-border'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-[#14261E] truncate">{p.shortName}</span>
+                <span className="text-sm font-bold text-ink truncate">{p.shortName}</span>
                 <span
                   aria-hidden="true"
                   className="w-2.5 h-2.5 rounded-full shrink-0"
                   style={{ backgroundColor: p.color }}
                 />
               </div>
-              <p className="mt-0.5 text-[11px] text-[#64756D] truncate">{p.regionLabel}</p>
+              <p className="mt-0.5 text-[11px] text-ink-muted truncate">{p.regionLabel}</p>
 
-              <div className="mt-4 pt-3 border-t border-[#EFF3F1] grid grid-cols-2 gap-2">
+              <div className="mt-4 pt-3 border-t border-divider grid grid-cols-2 gap-2">
                 <div>
-                  <p className="text-[10px] text-[#64756D]">Realisasi</p>
-                  <p className="font-num text-sm font-bold text-[#14261E]">
-                    {d.hasSalesData
-                      ? unit === 'karton'
-                        ? fmtDec(salesKtn, 1)
-                        : fmtCompact(salesPcs)
-                      : '—'}
+                  <p className="text-[10px] text-ink-muted">Realisasi</p>
+                  <p className="stat-val-3d font-num text-sm font-bold text-ink">
+                    {d.hasSalesData ? (
+                      <AnimatedNumber
+                        value={unit === 'karton' ? salesKtn : salesPcs}
+                        formatter={(v) => (unit === 'karton' ? fmtDec(v, 1) : fmtCompact(v))}
+                      />
+                    ) : (
+                      '—'
+                    )}
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-[10px] text-[#64756D]">Stok Akhir</p>
-                  <p className="font-num text-sm font-bold text-[#0F766E]">
-                    {unit === 'karton' ? fmtDec(novKtn, 1) : fmtCompact(novPcs)}
+                  <p className="text-[10px] text-ink-muted">Stok Akhir</p>
+                  <p className="stat-val-3d font-num text-sm font-bold text-accent-text">
+                    <AnimatedNumber
+                      value={unit === 'karton' ? novKtn : novPcs}
+                      formatter={(v) => (unit === 'karton' ? fmtDec(v, 1) : fmtCompact(v))}
+                    />
                   </p>
                 </div>
               </div>
@@ -414,17 +498,27 @@ export default function OverviewView({
         })}
       </section>
 
-      {/* FULL-WIDTH: Perbandingan Tren Penjualan Multi-Bulan (Recharts + 3D Mode Switcher) */}
+      {/* Compact Monthly Distributor Target vs Achievement */}
+      <TargetAchievementPanel
+        datasets={datasets}
+        selectedPdu={selectedPdu}
+        selectedYear={metrics.selectedYear}
+        selectedMonth={metrics.selectedMonth}
+        compact
+        onNavigateToDistributor={() => onNavigate('distributor')}
+      />
+
+      {/* FULL-WIDTH: Perbandingan Tren Penjualan Bulanan (Recharts + 3D Mode Switcher) */}
       <section
-        className="report-reveal bg-white rounded-2xl border border-[#E2E8E5] p-6"
+        className="report-reveal bg-surface rounded-2xl border border-hairline p-6"
         style={{ ['--reveal-delay' as string]: '180ms' }}
       >
         <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
           <div>
-            <h2 className="font-display text-lg sm:text-xl font-bold text-[#14261E]">
-              Perbandingan Tren Penjualan Multi-Bulan
+            <h2 className="font-display text-lg sm:text-xl font-bold text-ink">
+              Perbandingan Tren Penjualan Bulanan
             </h2>
-            <p className="text-xs text-[#64756D] mt-0.5">
+            <p className="text-xs text-ink-muted mt-0.5">
               Selalu menampilkan seluruh bulan tersedia ({suffix})
               {selectedMonthShort ? ` · Bulan aktif disorot: ${selectedMonthShort}` : ''}
             </p>
@@ -432,7 +526,7 @@ export default function OverviewView({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Mode Switcher */}
-            <div className="flex items-center gap-1 p-1 bg-[#F5F7F6] rounded-xl">
+            <div className="flex items-center gap-1 p-1 bg-canvas rounded-xl">
               {(
                 [
                   { id: 'volume', label: 'Volume & MoM' },
@@ -446,8 +540,8 @@ export default function OverviewView({
                   onClick={() => setChartMode(tab.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     chartMode === tab.id
-                      ? 'bg-[#14261E] text-white'
-                      : 'text-[#52655C] hover:text-[#14261E]'
+                      ? 'bg-hero text-white'
+                      : 'text-ink-soft hover:text-ink'
                   }`}
                 >
                   {tab.label}
@@ -456,14 +550,14 @@ export default function OverviewView({
             </div>
 
             {/* 2D Recharts vs 3D Three.js Toggle */}
-            <div className="flex items-center gap-0.5 p-1 bg-[#F5F7F6] rounded-xl">
+            <div className="flex items-center gap-0.5 p-1 bg-canvas rounded-xl">
               <button
                 type="button"
                 onClick={() => setTrendView('2d')}
                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   trendView === '2d'
-                    ? 'bg-white text-[#14261E] shadow-xs'
-                    : 'text-[#64756D] hover:text-[#14261E]'
+                    ? 'bg-surface text-ink shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
                 }`}
               >
                 <BarChart3 className="w-3.5 h-3.5" />
@@ -474,8 +568,8 @@ export default function OverviewView({
                 onClick={() => setTrendView('3d')}
                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   trendView === '3d'
-                    ? 'bg-[#0F766E] text-white'
-                    : 'text-[#64756D] hover:text-[#14261E]'
+                    ? 'bg-accent text-on-accent'
+                    : 'text-ink-muted hover:text-ink'
                 }`}
               >
                 <Box className="w-3.5 h-3.5" />
@@ -487,66 +581,71 @@ export default function OverviewView({
 
         {/* 4 Inline Comparison Stats */}
         {comparisonData.length > 0 && (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5 pb-5 border-b border-[#EFF3F1]">
-            <div className="rounded-xl bg-[#F8FAF9] px-4 py-3">
-              <p className="text-[11px] text-[#64756D]">Rata-rata / Bulan</p>
-              <p className="font-num text-lg font-bold text-[#14261E] mt-0.5">
-                {unit === 'karton'
-                  ? fmtDec(comparisonStats.avg, 1)
-                  : fmtCompact(comparisonStats.avg)}
-                <span className="ml-1 text-xs font-medium text-[#64756D]">{suffix}</span>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5 pb-5 border-b border-divider">
+            <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3">
+              <p className="text-[11px] text-ink-muted">Rata-rata / Bulan</p>
+              <p className="font-num text-lg font-bold text-ink mt-0.5">
+                <AnimatedNumber
+                  value={comparisonStats.avg}
+                  formatter={(v) => (unit === 'karton' ? fmtDec(v, 1) : fmtCompact(v))}
+                />
+                <span className="ml-1 text-xs font-medium text-ink-muted">{suffix}</span>
               </p>
             </div>
 
-            <div className="rounded-xl bg-[#F8FAF9] px-4 py-3">
-              <p className="text-[11px] text-[#0F766E] font-medium">Bulan Tertinggi</p>
-              <p className="font-num text-lg font-bold text-[#0F766E] mt-0.5">
+            <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3">
+              <p className="text-[11px] text-accent-text font-medium">Bulan Tertinggi</p>
+              <p className="font-num text-lg font-bold text-accent-text mt-0.5">
                 {comparisonStats.peak ? comparisonStats.peak.bulan : '—'}
                 {comparisonStats.peak && (
-                  <span className="ml-1.5 text-xs font-semibold text-[#52655C]">
-                    {unit === 'karton'
-                      ? fmtDec(comparisonStats.peak.realisasi, 1)
-                      : fmtCompact(comparisonStats.peak.realisasi)}
+                  <span className="ml-1.5 text-xs font-semibold text-ink-soft">
+                    <AnimatedNumber
+                      value={comparisonStats.peak.realisasi}
+                      formatter={(v) => (unit === 'karton' ? fmtDec(v, 1) : fmtCompact(v))}
+                    />
                   </span>
                 )}
               </p>
             </div>
 
-            <div className="rounded-xl bg-[#F8FAF9] px-4 py-3">
+            <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3">
               <p className="text-[11px] text-[#D97706] font-medium">Bulan Terendah</p>
               <p className="font-num text-lg font-bold text-[#D97706] mt-0.5">
                 {comparisonStats.low ? comparisonStats.low.bulan : '—'}
                 {comparisonStats.low && (
-                  <span className="ml-1.5 text-xs font-semibold text-[#52655C]">
-                    {unit === 'karton'
-                      ? fmtDec(comparisonStats.low.realisasi, 1)
-                      : fmtCompact(comparisonStats.low.realisasi)}
+                  <span className="ml-1.5 text-xs font-semibold text-ink-soft">
+                    <AnimatedNumber
+                      value={comparisonStats.low.realisasi}
+                      formatter={(v) => (unit === 'karton' ? fmtDec(v, 1) : fmtCompact(v))}
+                    />
                   </span>
                 )}
               </p>
             </div>
 
-            <div className="rounded-xl bg-[#F8FAF9] px-4 py-3">
-              <p className="text-[11px] text-[#64756D]">Tren MoM Terakhir</p>
+            <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3">
+              <p className="text-[11px] text-ink-muted">Tren MoM Terakhir</p>
               <p className="font-num text-lg font-bold mt-0.5 flex items-center gap-1">
                 {comparisonStats.latestMom !== null ? (
                   <>
                     {comparisonStats.latestMom >= 0 ? (
-                      <TrendingUp className="w-4 h-4 text-[#0F766E]" />
+                      <TrendingUp className="w-4 h-4 text-accent-text" />
                     ) : (
                       <TrendingDown className="w-4 h-4 text-[#DC2626]" />
                     )}
                     <span
                       className={
-                        comparisonStats.latestMom >= 0 ? 'text-[#0F766E]' : 'text-[#DC2626]'
+                        comparisonStats.latestMom >= 0 ? 'text-accent-text' : 'text-[#DC2626]'
                       }
                     >
-                      {comparisonStats.latestMom >= 0 ? '+' : ''}
-                      {fmtPct(comparisonStats.latestMom, 1)}
+                      <AnimatedNumber
+                        value={comparisonStats.latestMom}
+                        formatter={(v) => `${v >= 0 ? '+' : ''}${fmtPct(v, 1)}`}
+                      />
                     </span>
                   </>
                 ) : (
-                  <span className="text-[#64756D]">—</span>
+                  <span className="text-ink-muted">—</span>
                 )}
               </p>
             </div>
@@ -554,37 +653,30 @@ export default function OverviewView({
         )}
 
         {comparisonData.length === 0 ? (
-          <div className="min-h-[260px] flex flex-col items-center justify-center text-center border border-dashed border-[#CBD5D0] rounded-xl p-6">
-            <p className="text-sm font-semibold text-[#14261E]">
+          <div className="min-h-[260px] flex flex-col items-center justify-center text-center border border-dashed border-hairline rounded-xl p-6">
+            <p className="text-sm font-semibold text-ink">
               Belum ada file transaksi untuk distributor ini
             </p>
-            <p className="text-xs text-[#64756D] mt-1">
-              Data stok sudah terbaca. Upload Excel PDU untuk membuka grafik perbandingan multi-bulan.
+            <p className="text-xs text-ink-muted mt-1">
+              Data stok sudah terbaca. Upload Excel PDU untuk membuka grafik perbandingan bulanan.
             </p>
             <button
               type="button"
               onClick={() => onOpenUpload(selectedPdu === 'all' ? undefined : selectedPdu)}
-              className="mt-4 px-4 py-2 rounded-lg bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#0D655E] transition-colors cursor-pointer"
+              className="mt-4 px-4 py-2 rounded-lg bg-accent text-on-accent text-xs font-semibold hover:bg-[#0D655E] transition-colors cursor-pointer"
             >
               Upload Excel Sekarang
             </button>
           </div>
         ) : trendView === '3d' ? (
-          <ThreeBarChart3D
+          <InteractiveColumn3D
             data={trend3DConfig.data}
             series={trend3DConfig.series}
             mode={trend3DConfig.mode}
             unitLabel={trend3DConfig.unitText}
             isDecimal={trend3DConfig.isDec}
-            height={340}
-            title={
-              chartMode === 'volume'
-                ? 'Menara Realisasi vs Selling-In (3D)'
-                : chartMode === 'kategori'
-                ? 'Menara Komposisi Kategori Herbal (3D)'
-                : 'Menara Outlet Order & Baru (3D)'
-            }
-            subtitle="Grafik 3D interaktif · putar dan sorot tiap bulan"
+            height={280}
+            subtitle="Klik batang 3D untuk mengangkat & membaca detail per bulan"
           />
         ) : (
           <div className="h-[310px] w-full">
@@ -743,11 +835,11 @@ export default function OverviewView({
 
         {/* Compact legend row for 2D mode */}
         {trendView === '2d' && comparisonData.length > 0 && (
-          <div className="flex flex-wrap items-center gap-4 mt-4 pt-3 border-t border-[#EFF3F1] text-xs text-[#52655C]">
+          <div className="flex flex-wrap items-center gap-4 mt-4 pt-3 border-t border-divider text-xs text-ink-soft">
             {chartMode === 'volume' && (
               <>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-[#0F766E]" /> Realisasi PDU
+                  <span className="w-2.5 h-2.5 rounded-sm bg-accent" /> Realisasi PDU
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-sm bg-[#CBD5E1]" /> Selling-In
@@ -756,13 +848,13 @@ export default function OverviewView({
                   <span className="w-3 h-0.5 bg-[#D97706]" /> Pertumbuhan MoM (%)
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3 border-t border-dashed border-[#0F766E]" /> Rata-rata Bulanan
+                  <span className="w-3 border-t border-dashed border-accent-text" /> Rata-rata Bulanan
                 </span>
               </>
             )}
             {chartMode === 'kategori' && (
               <>
-                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#0F766E]" /> Kapsida</span>
+                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-accent" /> Kapsida</span>
                 <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#D97706]" /> Nitasan</span>
                 <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#7C3AED]" /> Ambesir</span>
                 <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#0284C7]" /> Salep & Velpo</span>
@@ -770,8 +862,8 @@ export default function OverviewView({
             )}
             {chartMode === 'outlet' && (
               <>
-                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#14261E]" /> Outlet Order</span>
-                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#0F766E]" /> Outlet Baru</span>
+                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-hero" /> Outlet Order</span>
+                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-accent" /> Outlet Baru</span>
               </>
             )}
           </div>
@@ -782,14 +874,14 @@ export default function OverviewView({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* 3D Extruded Coverage Donut */}
         <div
-          className="report-reveal lg:col-span-4 bg-white rounded-2xl border border-[#E2E8E5] p-6 flex flex-col justify-between"
+          className="report-reveal lg:col-span-4 bg-surface rounded-2xl border border-hairline p-6 flex flex-col justify-between"
           style={{ ['--reveal-delay' as string]: '240ms' }}
         >
           <div>
-            <h2 className="font-display text-lg font-bold text-[#14261E]">
+            <h2 className="font-display text-lg font-bold text-ink">
               Status Cakupan Outlet 3D
             </h2>
-            <p className="text-xs text-[#64756D] mt-0.5">
+            <p className="text-xs text-ink-muted mt-0.5">
               Arahkan kursor untuk mengangkat irisan donat 3D
             </p>
           </div>
@@ -811,34 +903,41 @@ export default function OverviewView({
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2 pt-4 border-t border-[#EFF3F1]">
+              <div className="grid grid-cols-3 gap-2 pt-4 border-t border-divider">
                 <div>
-                  <p className="text-[11px] text-[#0F766E] font-medium">Aktif (OA)</p>
-                  <p className="font-num text-lg font-bold text-[#14261E]">{fmtInt(metrics.outletAktif)}</p>
+                  <p className="text-[11px] text-accent-text font-medium">Aktif (OA)</p>
+                  <p className="font-num text-lg font-bold text-ink">
+                    <AnimatedNumber value={metrics.outletAktif} />
+                  </p>
                 </div>
                 <div>
                   <p className="text-[11px] text-[#D97706] font-medium">Dormant</p>
-                  <p className="font-num text-lg font-bold text-[#14261E]">{fmtInt(metrics.outletDormant)}</p>
+                  <p className="font-num text-lg font-bold text-ink">
+                    <AnimatedNumber value={metrics.outletDormant} />
+                  </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#64756D] font-medium">Gap Resmi</p>
-                  <p className="font-num text-lg font-bold text-[#14261E]">{fmtInt(metrics.outletGap)}</p>
+                  <p className="text-[11px] text-ink-muted font-medium">Gap Resmi</p>
+                  <p className="font-num text-lg font-bold text-ink">
+                    <AnimatedNumber value={metrics.outletGap} />
+                  </p>
                 </div>
               </div>
-              <div className="mt-3 pt-3 border-t border-[#EFF3F1] flex items-center justify-between text-xs">
-                <span className="text-[#52655C]">Rasio Repeat Order (≥2x)</span>
-                <span className="font-num font-bold text-[#14261E]">
-                  {fmtInt(metrics.outletRepeat)} ({fmtPct(repeatPctOfTx, 1)})
+              <div className="mt-3 pt-3 border-t border-divider flex items-center justify-between text-xs">
+                <span className="text-ink-soft">Rasio Repeat Order (≥2x)</span>
+                <span className="font-num font-bold text-ink">
+                  <AnimatedNumber value={metrics.outletRepeat} /> (
+                  <AnimatedNumber value={repeatPctOfTx} formatter={(v) => fmtPct(v, 1)} />)
                 </span>
               </div>
             </>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center py-8">
-              <p className="text-sm font-medium text-[#52655C]">Data outlet belum diupload</p>
+              <p className="text-sm font-medium text-ink-soft">Data outlet belum diupload</p>
               <button
                 type="button"
                 onClick={() => onOpenUpload(selectedPdu === 'all' ? undefined : selectedPdu)}
-                className="mt-3 text-xs font-semibold text-[#0F766E] hover:underline cursor-pointer"
+                className="mt-3 text-xs font-semibold text-accent-text hover:underline cursor-pointer"
               >
                 Upload Excel PDU →
               </button>
@@ -853,20 +952,20 @@ export default function OverviewView({
         >
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div>
-              <h2 className="font-display text-lg font-bold text-[#14261E]">
+              <h2 className="font-display text-lg font-bold text-ink">
                 Posisi Stok 5 PDU (Okt vs Nov)
               </h2>
-              <p className="text-xs text-[#64756D]">
+              <p className="text-xs text-ink-muted">
                 Seluruh satuan dikonversi ke {suffix} · tampilan 3D interaktif
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-0.5 p-1 bg-white border border-[#E2E8E5] rounded-lg">
+              <div className="flex items-center gap-0.5 p-1 bg-surface border border-hairline rounded-lg">
                 <button
                   type="button"
                   onClick={() => setStockView('3d')}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                    stockView === '3d' ? 'bg-[#0F766E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+                    stockView === '3d' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   <Box className="w-3.5 h-3.5" /> 3D
@@ -875,7 +974,7 @@ export default function OverviewView({
                   type="button"
                   onClick={() => setStockView('2d')}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                    stockView === '2d' ? 'bg-[#14261E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+                    stockView === '2d' ? 'bg-hero text-white' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   <BarChart3 className="w-3.5 h-3.5" /> 2D
@@ -884,7 +983,7 @@ export default function OverviewView({
               <button
                 type="button"
                 onClick={() => onNavigate('stok')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-accent-text hover:underline whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Detail <ArrowRight className="w-3.5 h-3.5" />
               </button>
@@ -892,19 +991,20 @@ export default function OverviewView({
           </div>
 
           {stockView === '3d' ? (
-            <ThreeBarChart3D
+            <InteractiveColumn3D
               data={stock3DData}
               series={[
-                { key: 'oct', label: 'Oktober', color: '#64748B' },
-                { key: 'nov', label: 'November', color: '#14B8A6' },
+                { key: 'oct', label: 'Oktober', color: '#94A3B8' },
+                { key: 'nov', label: 'November', color: '#0F766E' },
               ]}
               mode="grouped"
               unitLabel={suffix}
               isDecimal={unit === 'karton'}
-              height={325}
+              height={250}
+              subtitle="Klik batang distributor untuk melihat perubahan stok & saran PO"
             />
           ) : (
-            <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6 flex-1 min-h-[325px]">
+            <div className="bg-surface rounded-2xl border border-hairline p-6 flex-1 min-h-[325px]">
               <div className="h-[275px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={stockChartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
@@ -936,22 +1036,22 @@ export default function OverviewView({
 
       {/* Full-width Visual Priority Radar — No Tables, Animated Action Bars */}
       <section
-        className="report-reveal bg-white rounded-2xl border border-[#E2E8E5] p-6"
+        className="report-reveal bg-surface rounded-2xl border border-hairline p-6"
         style={{ ['--reveal-delay' as string]: '340ms' }}
       >
         <div className="flex items-center justify-between gap-2 mb-4">
           <div>
-            <h2 className="font-display text-lg font-bold text-[#14261E]">
+            <h2 className="font-display text-lg font-bold text-ink">
               Radar Prioritas Tindak Lanjut
             </h2>
-            <p className="text-xs text-[#64756D]">
+            <p className="text-xs text-ink-muted">
               Sinyal cepat tanpa membaca tabel
             </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('wilayah')}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-accent-text hover:underline whitespace-nowrap shrink-0 cursor-pointer"
           >
             Peta 3D <ArrowRight className="w-3.5 h-3.5" />
           </button>
@@ -959,22 +1059,22 @@ export default function OverviewView({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Low coverage cities */}
-          <div className="rounded-xl bg-[#F8FAF9] p-4 space-y-3">
+          <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-[#DC2626]">Cakupan Terendah</span>
-              <span className="text-[11px] text-[#64756D]">&lt;25%</span>
+              <span className="text-[11px] text-ink-muted">&lt;25%</span>
             </div>
             {lowCoverageCities.length > 0 ? (
               <div className="space-y-2.5">
                 {lowCoverageCities.map((c, idx) => (
                   <div key={c.kota}>
                     <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="font-semibold text-[#14261E] truncate pr-2">{c.kota}</span>
+                      <span className="font-semibold text-ink truncate pr-2">{c.kota}</span>
                       <span className="font-num font-bold text-[#DC2626]">
                         {fmtPct(c.coveragePct, 1)}
                       </span>
                     </div>
-                    <div className="h-1.5 rounded-full bg-[#E6ECE9] overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden">
                       <div
                         className="report-bar-grow h-full rounded-full bg-[#DC2626]"
                         style={{
@@ -987,18 +1087,18 @@ export default function OverviewView({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-[#64756D]">Upload data kota untuk deteksi otomatis.</p>
+              <p className="text-xs text-ink-muted">Upload data kota untuk deteksi otomatis.</p>
             )}
           </div>
 
           {/* High priority dormant outlets */}
-          <div className="rounded-xl bg-[#F8FAF9] p-4 space-y-3">
+          <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-[#D97706]">Dormant Prioritas</span>
               <button
                 type="button"
                 onClick={() => onNavigate('outlet')}
-                className="text-[11px] font-medium text-[#0F766E] hover:underline cursor-pointer"
+                className="text-[11px] font-medium text-accent-text hover:underline cursor-pointer"
               >
                 Semua
               </button>
@@ -1008,8 +1108,8 @@ export default function OverviewView({
                 {highDormant.map((d) => (
                   <div key={d.idOutlet} className="flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0">
-                      <p className="font-semibold text-[#14261E] truncate">{d.namaOutlet}</p>
-                      <p className="text-[10px] text-[#64756D]">
+                      <p className="font-semibold text-ink truncate">{d.namaOutlet}</p>
+                      <p className="text-[10px] text-ink-muted">
                         {d.kota} · Terakhir {d.bulanTerakhir}
                       </p>
                     </div>
@@ -1020,17 +1120,17 @@ export default function OverviewView({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-[#64756D]">Upload transaksi untuk daftar dormant.</p>
+              <p className="text-xs text-ink-muted">Upload transaksi untuk daftar dormant.</p>
             )}
           </div>
         </div>
 
         {anomalyCities.length > 0 && (
-          <div className="mt-4 pt-3 border-t border-[#EFF3F1] flex items-center gap-2 text-xs text-[#52655C]">
+          <div className="mt-4 pt-3 border-t border-divider flex items-center gap-2 text-xs text-ink-soft">
             <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0" />
             <span>
               Anomali cakupan &gt;100% terdeteksi di{' '}
-              <strong className="text-[#14261E]">
+              <strong className="text-ink">
                 {anomalyCities.map((c) => `${c.kota} (${fmtPct(c.coveragePct, 0)})`).join(', ')}
               </strong>{' '}
               — perlu sinkronisasi Master Outlet Resmi.

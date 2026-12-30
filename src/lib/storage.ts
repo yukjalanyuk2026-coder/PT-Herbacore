@@ -1,9 +1,10 @@
-import { PduDataset, PduId, UnitOverrideRule } from '../types/data';
+import { BackupEnvelope, PduDataset, PduId, ProductAliasRule, UnitOverrideRule } from '../types/data';
 
 const DB_NAME = 'herbacore_regional_pulse_v1';
 const DB_VERSION = 1;
 const STORE_DATASETS = 'datasets';
 const STORE_RULES = 'unit_rules';
+const PDU_IDS: PduId[] = ['bina-mitra', 'binaya', 'bouty', 'parama', 'djs'];
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -99,3 +100,78 @@ export async function loadUnitRules(): Promise<UnitOverrideRule[]> {
     return [];
   }
 }
+
+export async function saveProductAliases(aliases: ProductAliasRule[]): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_RULES, 'readwrite');
+      tx.objectStore(STORE_RULES).put(aliases, 'product_aliases');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function loadProductAliases(): Promise<ProductAliasRule[]> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_RULES, 'readonly');
+      const req = tx.objectStore(STORE_RULES).get('product_aliases');
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function exportBackupJson(
+  datasets: Record<PduId, PduDataset>,
+  unitRules: UnitOverrideRule[],
+  productAliases: ProductAliasRule[]
+): void {
+  const envelope: BackupEnvelope = {
+    app: 'herbacore-regional-pulse',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    datasets,
+    unitRules,
+    productAliases,
+  };
+  const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Herbacore_Backup_5PDU_${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export async function parseBackupJsonFile(file: File): Promise<BackupEnvelope> {
+  const text = await file.text();
+  const parsed = JSON.parse(text) as Partial<BackupEnvelope>;
+  if (!parsed || typeof parsed !== 'object' || !parsed.datasets) {
+    throw new Error('Format file backup tidak valid.');
+  }
+  const hasAllPdu = PDU_IDS.every(
+    (id) => parsed.datasets && typeof parsed.datasets[id] === 'object' && parsed.datasets[id] !== null
+  );
+  if (!hasAllPdu) {
+    throw new Error('File backup tidak lengkap (data 5 PDU tidak ditemukan).');
+  }
+  return {
+    app: 'herbacore-regional-pulse',
+    version: 1,
+    exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+    datasets: parsed.datasets as Record<PduId, PduDataset>,
+    unitRules: Array.isArray(parsed.unitRules) ? parsed.unitRules : [],
+    productAliases: Array.isArray(parsed.productAliases) ? parsed.productAliases : [],
+  };
+}
+

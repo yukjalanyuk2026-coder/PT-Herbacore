@@ -71,6 +71,8 @@ export interface CombinedViewMetrics {
   stockDeltaPct: number | null;
   monthly: MonthlySummaryRow[];
   allMonthly: MonthlySummaryRow[];
+  availableYears: number[];
+  selectedYear: number | 'all';
   availableMonths: number[];
   selectedMonth: number | 'all';
   monthComparison: MonthComparison | null;
@@ -112,7 +114,8 @@ export interface CombinedViewMetrics {
 export function computeCombinedMetrics(
   datasets: Record<PduId, PduDataset>,
   selectedPdu: PduId | 'all',
-  selectedMonth: number | 'all' = 'all'
+  selectedMonth: number | 'all' = 'all',
+  selectedYear: number | 'all' = 'all'
 ): CombinedViewMetrics {
   const selectedDatasets =
     selectedPdu === 'all' ? Object.values(datasets) : [datasets[selectedPdu]];
@@ -120,15 +123,36 @@ export function computeCombinedMetrics(
   const pdusWithSales = selectedDatasets.filter((d) => d.hasSalesData).length;
   const pdusWithStock = selectedDatasets.filter((d) => d.hasStockData).length;
 
-  // Monthly merge
+  // Discover all available years across monthly, stock, and selling-in data
+  const yearSet = new Set<number>();
+  for (const d of selectedDatasets) {
+    for (const m of d.monthly) yearSet.add(m.tahun || 2026);
+    for (const s of d.stock) yearSet.add(s.tahun || 2026);
+    for (const s of d.sellingInMonthly) yearSet.add(s.tahun || 2026);
+  }
+  const availableYears = Array.from(yearSet).sort((a, b) => a - b);
+  const effectiveYear =
+    selectedYear !== 'all' && availableYears.includes(selectedYear) ? selectedYear : 'all';
+
+  const matchesYear = (y: number | undefined) =>
+    effectiveYear === 'all' ? true : (y || 2026) === effectiveYear;
+
+  const showYearSuffix = effectiveYear === 'all' && availableYears.length > 1;
+
+  // Monthly merge keyed by (tahun, bulanNo) so multi-year months never collide
   const monthMap = new Map<number, MonthlySummaryRow>();
   for (const d of selectedDatasets) {
     for (const m of d.monthly) {
-      let row = monthMap.get(m.bulanNo);
+      const yr = m.tahun || 2026;
+      if (!matchesYear(yr)) continue;
+      const key = yr * 100 + m.bulanNo;
+      let row = monthMap.get(key);
       if (!row) {
+        const shortBase = (MONTH_NAMES_ID.find((x) => x.no === m.bulanNo)?.short || m.bulan).toUpperCase();
         row = {
+          tahun: yr,
           bulanNo: m.bulanNo,
-          bulan: m.bulan,
+          bulan: showYearSuffix ? `${shortBase} ${String(yr).slice(-2)}` : shortBase,
           realisasiPcs: 0,
           realisasiKarton: 0,
           outletOrder: 0,
@@ -139,7 +163,7 @@ export function computeCombinedMetrics(
           byProductPcs: {},
           byProductKarton: {},
         };
-        monthMap.set(m.bulanNo, row);
+        monthMap.set(key, row);
       }
       row.realisasiPcs += m.realisasiPcs;
       row.realisasiKarton = Number((row.realisasiKarton + m.realisasiKarton).toFixed(2));
@@ -156,8 +180,13 @@ export function computeCombinedMetrics(
       }
     }
   }
-  const allMonthly = Array.from(monthMap.values()).sort((a, b) => a.bulanNo - b.bulanNo);
-  const allStockMonths = selectedDatasets.flatMap((d) => d.stock.map((s) => s.bulanNo));
+  const allMonthly = Array.from(monthMap.values()).sort(
+    (a, b) => (a.tahun || 2026) * 100 + a.bulanNo - ((b.tahun || 2026) * 100 + b.bulanNo)
+  );
+  const filteredStockAll = selectedDatasets.flatMap((d) =>
+    d.stock.filter((s) => matchesYear(s.tahun))
+  );
+  const allStockMonths = filteredStockAll.map((s) => s.bulanNo);
   const availableMonths = Array.from(
     new Set([...allMonthly.map((m) => m.bulanNo), ...allStockMonths])
   ).sort((a, b) => a - b);
@@ -170,12 +199,13 @@ export function computeCombinedMetrics(
   // Month-over-month comparison when a specific month is chosen
   let monthComparison: MonthComparison | null = null;
   if (selectedMonth !== 'all') {
-    const curRow = allMonthly.find((m) => m.bulanNo === selectedMonth);
+    const matchingRows = allMonthly.filter((m) => m.bulanNo === selectedMonth);
+    const curRow = matchingRows[matchingRows.length - 1];
+    const curYm = curRow ? (curRow.tahun || 2026) * 100 + curRow.bulanNo : null;
     const prevRow =
-      selectedMonth > 1
-        ? allMonthly.find((m) => m.bulanNo === selectedMonth - 1) ||
-          [...allMonthly].filter((m) => m.bulanNo < selectedMonth).pop()
-        : undefined;
+      curYm !== null
+        ? [...allMonthly].filter((m) => (m.tahun || 2026) * 100 + m.bulanNo < curYm).pop()
+        : [...allMonthly].filter((m) => m.bulanNo < selectedMonth).pop();
     const monthMeta = MONTH_NAMES_ID.find((x) => x.no === selectedMonth);
     const prevMeta = prevRow ? MONTH_NAMES_ID.find((x) => x.no === prevRow.bulanNo) : null;
     const hasMonthStock = allStockMonths.includes(selectedMonth);
@@ -190,7 +220,11 @@ export function computeCombinedMetrics(
       hasData: Boolean(curRow) || hasMonthStock,
       monthNo: selectedMonth,
       monthName: monthMeta?.name || `Bulan ${selectedMonth}`,
-      prevMonthName: prevMeta?.name || null,
+      prevMonthName: prevMeta
+        ? showYearSuffix && prevRow
+          ? `${prevMeta.name} ${prevRow.tahun || 2026}`
+          : prevMeta.name
+        : null,
       realisasiPcs: curPcs,
       realisasiKarton: curKtn,
       prevRealisasiPcs: prevPcs,
@@ -207,7 +241,9 @@ export function computeCombinedMetrics(
     };
   }
 
-  const sellingInMonthlyAggRaw = selectedDatasets.flatMap((d) => d.sellingInMonthly);
+  const sellingInMonthlyAggRaw = selectedDatasets.flatMap((d) =>
+    d.sellingInMonthly.filter((s) => matchesYear(s.tahun))
+  );
   const sellingInMonthlyAgg =
     selectedMonth === 'all'
       ? sellingInMonthlyAggRaw
@@ -218,14 +254,13 @@ export function computeCombinedMetrics(
   const totalSellingInPcs = monthly.reduce((a, b) => a + b.sellingInPcs, 0);
   const totalSellingInKarton = Number(monthly.reduce((a, b) => a + b.sellingInKarton, 0).toFixed(2));
 
-  const totalSellingInDpp =
-    selectedMonth === 'all'
-      ? selectedDatasets.reduce((a, b) => a + b.sellingInDpp, 0)
-      : sellingInMonthlyAgg.reduce((a, b) => a + b.dpp, 0);
-  const totalSellingInNetto =
-    selectedMonth === 'all'
-      ? selectedDatasets.reduce((a, b) => a + b.sellingInNetto, 0)
-      : sellingInMonthlyAgg.reduce((a, b) => a + b.netto, 0);
+  const hasSiLineItems = sellingInMonthlyAggRaw.length > 0;
+  const totalSellingInDpp = hasSiLineItems
+    ? sellingInMonthlyAgg.reduce((a, b) => a + b.dpp, 0)
+    : selectedDatasets.reduce((a, b) => a + b.sellingInDpp, 0);
+  const totalSellingInNetto = hasSiLineItems
+    ? sellingInMonthlyAgg.reduce((a, b) => a + b.netto, 0)
+    : selectedDatasets.reduce((a, b) => a + b.sellingInNetto, 0);
   const selisihSiPduKarton = Number((totalSellingInKarton - totalRealisasiKarton).toFixed(2));
 
   const outletResmi = selectedDatasets.reduce((a, b) => a + b.outletResmi, 0);
@@ -240,13 +275,12 @@ export function computeCombinedMetrics(
   const repeatRatePct =
     outletTransaksi > 0 ? Number(((outletRepeat / outletTransaksi) * 100).toFixed(1)) : null;
 
-  // Stock target month: either selectedMonth or latest available month
-  const latestStockMonth =
-    selectedMonth !== 'all'
-      ? selectedMonth
-      : allStockMonths.length > 0
-      ? Math.max(...allStockMonths)
-      : 11;
+  // Stock target period: either selectedMonth or latest available (tahun, bulanNo)
+  const latestStockYm =
+    filteredStockAll.length > 0
+      ? Math.max(...filteredStockAll.map((s) => (s.tahun || 2026) * 100 + s.bulanNo))
+      : 202611;
+  const latestStockMonth = selectedMonth !== 'all' ? selectedMonth : latestStockYm % 100;
   const prevStockMonth = latestStockMonth > 1 ? latestStockMonth - 1 : 0;
 
   let totalStockNovPcs = 0;
@@ -256,15 +290,27 @@ export function computeCombinedMetrics(
 
   const stockByPdu = PDU_PROFILES.filter((p) => selectedPdu === 'all' || p.id === selectedPdu).map((p) => {
     const d = datasets[p.id];
-    const latestMonth =
+    const pduStock = d.stock.filter((s) => matchesYear(s.tahun));
+    const pduStockYms = Array.from(new Set(pduStock.map((s) => (s.tahun || 2026) * 100 + s.bulanNo))).sort(
+      (a, b) => a - b
+    );
+    const matchingSelectedYm =
       selectedMonth !== 'all'
-        ? selectedMonth
-        : d.stock.length > 0
-        ? Math.max(...d.stock.map((s) => s.bulanNo))
-        : 11;
-    const prevMonth = latestMonth - 1;
-    const novItems = d.stock.filter((s) => s.bulanNo === latestMonth);
-    const octItems = prevMonth >= 1 ? d.stock.filter((s) => s.bulanNo === prevMonth) : [];
+        ? pduStockYms.filter((ym) => ym % 100 === selectedMonth).pop()
+        : undefined;
+    const latestYm =
+      selectedMonth !== 'all'
+        ? matchingSelectedYm ?? null
+        : pduStockYms[pduStockYms.length - 1] ?? null;
+    const prevYm =
+      latestYm !== null
+        ? pduStockYms.filter((ym) => ym < latestYm).pop() ?? null
+        : null;
+
+    const novItems =
+      latestYm !== null ? pduStock.filter((s) => (s.tahun || 2026) * 100 + s.bulanNo === latestYm) : [];
+    const octItems =
+      prevYm !== null ? pduStock.filter((s) => (s.tahun || 2026) * 100 + s.bulanNo === prevYm) : [];
     const novPcs = novItems.reduce((a, b) => a + b.qtyPcs, 0);
     const novKarton = Number(novItems.reduce((a, b) => a + b.karton, 0).toFixed(2));
     const octPcs = octItems.reduce((a, b) => a + b.qtyPcs, 0);
@@ -304,7 +350,9 @@ export function computeCombinedMetrics(
   // Product mix merge
   const skuKeys = new Set<string>();
   allMonthly.forEach((m) => Object.keys(m.byProductPcs).forEach((k) => skuKeys.add(k)));
-  selectedDatasets.forEach((d) => d.stock.forEach((s) => skuKeys.add(s.kodeProduk)));
+  selectedDatasets.forEach((d) =>
+    d.stock.filter((s) => matchesYear(s.tahun)).forEach((s) => skuKeys.add(s.kodeProduk))
+  );
 
   const productMix = Array.from(skuKeys)
     .map((kode) => {
@@ -313,36 +361,27 @@ export function computeCombinedMetrics(
       const realisasiKarton = Number(
         monthly.reduce((a, b) => a + (b.byProductKarton[kode] || 0), 0).toFixed(2)
       );
-      const stockLatestPcs = selectedDatasets.reduce((sum, d) => {
-        const m =
-          selectedMonth !== 'all'
-            ? selectedMonth
-            : d.stock.length > 0
-            ? Math.max(...d.stock.map((s) => s.bulanNo))
-            : latestStockMonth;
-        return (
-          sum +
-          d.stock
-            .filter((s) => s.bulanNo === m && s.kodeProduk === kode)
-            .reduce((a, b) => a + b.qtyPcs, 0)
+      const getLatestItemsForPdu = (d: PduDataset) => {
+        const pduStock = d.stock.filter((s) => matchesYear(s.tahun));
+        const pduYms = Array.from(new Set(pduStock.map((s) => (s.tahun || 2026) * 100 + s.bulanNo))).sort(
+          (a, b) => a - b
         );
-      }, 0);
+        const targetYm =
+          selectedMonth !== 'all'
+            ? pduYms.filter((ym) => ym % 100 === selectedMonth).pop()
+            : pduYms[pduYms.length - 1];
+        if (!targetYm) return [];
+        return pduStock.filter(
+          (s) => (s.tahun || 2026) * 100 + s.bulanNo === targetYm && s.kodeProduk === kode
+        );
+      };
+      const stockLatestPcs = selectedDatasets.reduce(
+        (sum, d) => sum + getLatestItemsForPdu(d).reduce((a, b) => a + b.qtyPcs, 0),
+        0
+      );
       const stockLatestKarton = Number(
         selectedDatasets
-          .reduce((sum, d) => {
-            const m =
-              selectedMonth !== 'all'
-                ? selectedMonth
-                : d.stock.length > 0
-                ? Math.max(...d.stock.map((s) => s.bulanNo))
-                : latestStockMonth;
-            return (
-              sum +
-              d.stock
-                .filter((s) => s.bulanNo === m && s.kodeProduk === kode)
-                .reduce((a, b) => a + b.karton, 0)
-            );
-          }, 0)
+          .reduce((sum, d) => sum + getLatestItemsForPdu(d).reduce((a, b) => a + b.karton, 0), 0)
           .toFixed(2)
       );
       const sellingInKarton = Number(
@@ -398,10 +437,31 @@ export function computeCombinedMetrics(
       ? null
       : MONTH_NAMES_ID.find((x) => x.no === selectedMonth)?.name || `Bulan ${selectedMonth}`;
 
+  const firstRow = allMonthly[0];
+  const lastRow = allMonthly[allMonthly.length - 1];
+  const yearLabel =
+    effectiveYear !== 'all'
+      ? String(effectiveYear)
+      : availableYears.length > 1
+      ? `${availableYears[0]}–${availableYears[availableYears.length - 1]}`
+      : String(availableYears[0] || 2026);
+  const scopePrefix =
+    selectedPdu === 'all'
+      ? 'Regional 5 PDU'
+      : PDU_PROFILES.find((p) => p.id === selectedPdu)?.nama || selectedPdu;
+  const periodRangeLabel =
+    firstRow && lastRow
+      ? firstRow.bulanNo === lastRow.bulanNo && (firstRow.tahun || 2026) === (lastRow.tahun || 2026)
+        ? `${MONTH_NAMES_ID.find((x) => x.no === firstRow.bulanNo)?.short || firstRow.bulan} ${firstRow.tahun || 2026}`
+        : `${MONTH_NAMES_ID.find((x) => x.no === firstRow.bulanNo)?.short || firstRow.bulan} ${firstRow.tahun || 2026} – ${MONTH_NAMES_ID.find((x) => x.no === lastRow.bulanNo)?.short || lastRow.bulan} ${lastRow.tahun || 2026}`
+      : yearLabel;
+
   const periodLabel = monthNameSelected
-    ? `${selectedPdu === 'all' ? 'Regional 5 PDU' : PDU_PROFILES.find((p) => p.id === selectedPdu)?.nama || selectedPdu} · ${monthNameSelected} 2026`
+    ? `${scopePrefix} · ${monthNameSelected} ${yearLabel}`
     : selectedPdu === 'all'
-    ? `Regional 5 PDU · Mei – Nov 2026`
+    ? `Regional 5 PDU · ${periodRangeLabel}`
+    : effectiveYear !== 'all'
+    ? `${scopePrefix} · ${periodRangeLabel}`
     : datasets[selectedPdu].periodLabel;
 
   return {
@@ -431,6 +491,8 @@ export function computeCombinedMetrics(
     stockDeltaPct,
     monthly,
     allMonthly,
+    availableYears,
+    selectedYear: effectiveYear,
     availableMonths,
     selectedMonth,
     monthComparison,

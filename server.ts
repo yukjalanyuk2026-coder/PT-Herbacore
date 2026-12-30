@@ -54,7 +54,29 @@ app.post('/api/assistant', async (req: Request, res: Response) => {
       message?: unknown;
       history?: unknown;
       context?: unknown;
+      intelligenceLevel?: unknown;
     };
+
+    const rawLevel = typeof body.intelligenceLevel === 'string' ? body.intelligenceLevel : 'seimbang';
+    const levelMap: Record<string, { thinking: 'minimal' | 'low' | 'medium' | 'high'; directive: string }> = {
+      cepat: {
+        thinking: 'minimal',
+        directive: 'MODE CEPAT: Jawab sangat ringkas (maksimal 2-3 kalimat / poin inti + angka utama saja).',
+      },
+      seimbang: {
+        thinking: 'low',
+        directive: 'MODE SEIMBANG: Berikan angka utama + maksimal 3 prioritas atau perbandingan terpenting.',
+      },
+      pro: {
+        thinking: 'medium',
+        directive: 'MODE PRO: Bedah detail per SKU/kota/salesman, cek anomali data, dan berikan langkah aksi konkret.',
+      },
+      ultra: {
+        thinking: 'high',
+        directive: 'MODE ULTRA: Berikan analisis prediktif penuh (estimasi ketahanan stok 30-90 hari, ROP, simulasi risiko, peluang realokasi antar PDU, dan rencana aksi eksekutif).',
+      },
+    };
+    const activeLevel = levelMap[rawLevel] || levelMap.seimbang;
 
     const message = typeof body.message === 'string' ? body.message.trim() : '';
     if (!message || message.length > 2000) {
@@ -87,6 +109,7 @@ app.post('/api/assistant', async (req: Request, res: Response) => {
       .join('\n\n');
 
     const promptParts = [
+      `=== INSTRUKSI KEDALAMAN ANALISIS ===\n${activeLevel.directive}`,
       contextText ? `=== DATA DASHBOARD AKTIF ===\n${contextText}` : '',
       historyLines ? `=== RIWAYAT CHAT TERAKHIR ===\n${historyLines}` : '',
       `=== PERTANYAAN USER SAAT INI ===\n${message}`,
@@ -97,7 +120,7 @@ app.post('/api/assistant', async (req: Request, res: Response) => {
       system_instruction: SYSTEM_INSTRUCTION,
       input: promptParts.join('\n\n'),
       generation_config: {
-        thinking_level: 'high',
+        thinking_level: activeLevel.thinking,
       },
       store: false,
     });

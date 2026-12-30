@@ -279,6 +279,12 @@ export default function IndonesiaMap3D({
   };
 
   const hoveredAgg = hoveredProv ? provStats.get(normalizeProvName(hoveredProv.name)) : undefined;
+  const selectedProvShape =
+    normalizedSelectedProv !== ''
+      ? INDONESIA_PROVINCES.find((p) => normalizeProvName(p.name) === normalizedSelectedProv) || null
+      : null;
+  const selectedAgg =
+    normalizedSelectedProv !== '' ? provStats.get(normalizedSelectedProv) : undefined;
 
   // Stage anchor points for region leader lines
   const stageAnchors = useMemo(
@@ -335,7 +341,7 @@ export default function IndonesiaMap3D({
             onClick={() => setMode('sebaran')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               mode === 'sebaran'
-                ? 'bg-[#0F766E] text-white shadow-sm'
+                ? 'bg-accent text-on-accent shadow-sm'
                 : 'text-emerald-100/70 hover:text-white'
             }`}
           >
@@ -346,7 +352,7 @@ export default function IndonesiaMap3D({
             onClick={() => setMode('status')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               mode === 'status'
-                ? 'bg-[#0F766E] text-white shadow-sm'
+                ? 'bg-accent text-on-accent shadow-sm'
                 : 'text-emerald-100/70 hover:text-white'
             }`}
           >
@@ -435,10 +441,14 @@ export default function IndonesiaMap3D({
                   stroke={isHovered || isSelected ? '#FFFFFF' : colors.stroke}
                   strokeWidth={isHovered || isSelected ? 1.8 : 0.7}
                   strokeLinejoin="round"
-                  transform={isHovered ? 'translate(0, -4)' : undefined}
-                  className={`transition-all duration-150 ${clickable ? 'cursor-pointer' : 'cursor-default'}`}
+                  transform={isHovered || isSelected ? 'translate(0, -6)' : undefined}
+                  className={`transition-all duration-200 ${clickable ? 'cursor-pointer' : 'cursor-default'}`}
                   style={{
-                    filter: isHovered ? 'brightness(1.18)' : undefined,
+                    filter: isSelected
+                      ? 'brightness(1.24) drop-shadow(0 6px 10px rgba(0,0,0,0.45))'
+                      : isHovered
+                      ? 'brightness(1.18)'
+                      : undefined,
                   }}
                   onMouseEnter={() => setHoveredProv(p)}
                   onMouseLeave={() => setHoveredProv(null)}
@@ -834,9 +844,67 @@ export default function IndonesiaMap3D({
             </div>
           )}
           <span className="text-emerald-200/60">
-            Arahkan kursor untuk detail · Klik provinsi aktif untuk filter kota
+            Klik provinsi aktif untuk mengangkat & melihat detail wilayah
           </span>
         </div>
+
+        {/* Click-to-inspect Selected Province Executive Card */}
+        {selectedProvShape && selectedAgg && selectedAgg.outlet > 0 && (
+          <div className="relative z-10 mx-4 sm:mx-6 mt-3 rounded-xl bg-[#0B1914]/95 border border-emerald-400/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+              <div>
+                <p className="text-[10px] text-emerald-300/80 uppercase tracking-wide font-semibold">
+                  Provinsi Terpilih
+                </p>
+                <p className="font-display text-sm font-bold text-white">
+                  {selectedProvShape.name}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] text-emerald-200/70">Outlet Aktif</p>
+                <p className="font-num font-bold text-white">
+                  {fmtInt(selectedAgg.outlet)}
+                  {selectedAgg.outletResmi > 0 ? ` / ${fmtInt(selectedAgg.outletResmi)}` : ''}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] text-emerald-200/70">Volume</p>
+                <p className="font-num font-bold text-[#6EE7B7]">
+                  {unit === 'karton'
+                    ? `${fmtDec(selectedAgg.karton, 1)} ${suffix}`
+                    : `${fmtCompact(selectedAgg.pcs)} ${suffix}`}
+                </p>
+              </div>
+              {selectedAgg.outletResmi > 0 && (
+                <div>
+                  <p className="text-[10px] text-emerald-200/70">Cakupan</p>
+                  <p className="font-num font-bold text-amber-300">
+                    {fmtPct((selectedAgg.outlet / selectedAgg.outletResmi) * 100, 1)}
+                  </p>
+                </div>
+              )}
+              <div>
+                <p className="text-[10px] text-emerald-200/70">Repeat Order</p>
+                <p className="font-num font-bold text-white">
+                  {fmtInt(selectedAgg.repeat)} ({selectedAgg.outlet > 0 ? fmtPct((selectedAgg.repeat / selectedAgg.outlet) * 100, 0) : '0%'})
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] text-emerald-200/70">Kota Terkuat</p>
+                <p className="font-bold text-white">{selectedAgg.topCity}</p>
+              </div>
+            </div>
+            {onSelectProvince && (
+              <button
+                type="button"
+                onClick={() => onSelectProvince('all')}
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Tampilkan Semua
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Dynamic Hover Tooltip */}

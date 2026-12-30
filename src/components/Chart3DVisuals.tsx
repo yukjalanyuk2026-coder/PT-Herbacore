@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { fmtInt, fmtPct } from '../lib/format';
 
 /* -------------------------------------------------------------------------- */
@@ -13,38 +13,49 @@ interface AnimatedNumberProps {
 
 export function AnimatedNumber({
   value,
-  duration = 750,
+  duration = 720,
   formatter = (v) => fmtInt(Math.round(v)),
   className = '',
 }: AnimatedNumberProps) {
   const [display, setDisplay] = useState(value);
-  const prevRef = useRef(value);
+  const currentRef = useRef(value);
+  const hasMountedRef = useRef(false);
 
   useEffect(() => {
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced || !Number.isFinite(value)) {
+      currentRef.current = value;
       setDisplay(value);
-      prevRef.current = value;
       return;
     }
 
-    const from = prevRef.current === value ? 0 : prevRef.current;
+    const from = !hasMountedRef.current ? 0 : currentRef.current;
+    hasMountedRef.current = true;
     const to = value;
+
+    if (from === to) {
+      currentRef.current = to;
+      setDisplay(to);
+      return;
+    }
+
     const start = performance.now();
     let raf = 0;
 
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / duration);
-      // easeOutExpo
-      const eased = t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
-      const current = from + (to - from) * eased;
-      setDisplay(current);
+      // Smooth easeOutQuart curve — responsive start, soft landing
+      const eased = 1 - Math.pow(1 - t, 4);
+      const next = from + (to - from) * eased;
+      currentRef.current = next;
+      setDisplay(next);
       if (t < 1) {
         raf = requestAnimationFrame(tick);
       } else {
-        prevRef.current = to;
+        currentRef.current = to;
+        setDisplay(to);
       }
     };
 
@@ -52,7 +63,7 @@ export function AnimatedNumber({
     return () => cancelAnimationFrame(raf);
   }, [value, duration]);
 
-  return <span className={className}>{formatter(display)}</span>;
+  return <span className={`tabular-nums ${className}`}>{formatter(display)}</span>;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -63,6 +74,7 @@ export interface Donut3DSlice {
   value: number;
   color: string;
   subLabel?: string;
+  insight?: string;
 }
 
 interface Donut3DChartProps {
@@ -73,6 +85,8 @@ interface Donut3DChartProps {
   tiltRatio?: number; // y-squash factor (0.58 gives classic 3D isometric ring)
   height?: number;
   unitLabel?: string;
+  enableClickInfo?: boolean;
+  onSliceSelect?: (slice: Donut3DSlice | null) => void;
 }
 
 function shadeHex(hex: string, factor: number): string {
@@ -148,16 +162,213 @@ export function Donut3DChart({
   tiltRatio = 0.58,
   height = 210,
   unitLabel = '',
+  enableClickInfo = false,
+  onSliceSelect,
 }: Donut3DChartProps) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const [mounted, setMounted] = useState(false);
+  const uid = useId().replace(/:/g, '');
+  const shadowGradId = `donut3d-shadow-${uid}`;
 
-  useEffect(() => {
-    const id = requestAnimationFrame(() => setMounted(true));
-    return () => cancelAnimationFrame(id);
-  }, []);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
 
   const total = useMemo(() => data.reduce((sum, d) => sum + Math.max(0, d.value), 0), [data]);
+
+  // Keep selected slice valid if data changes across PDU filters
+  useEffect(() => {
+    if (selectedIdx !== null && selectedIdx >= data.length) {
+      setSelectedIdx(null);
+    }
+  }, [data.length, selectedIdx]);
+
+  const dataSignature = useMemo(
+    () => data.map((d) => `${d.name}:${Math.max(0, d.value).toFixed(3)}:${d.color}`).join('|'),
+    [data]
+  );
+
+  const currentValuesRef = useRef<Map<string, { value: number; color: string }>>(new Map());
+  const hasMountedRef = useRef(false);
+
+  const [animFrame, setAnimFrame] = useState<{
+    items: (Donut3DSlice & { origIdx: number })[];
+    spinOffset: number;
+    liftOffset: number;
+    scale: number;
+    shadowScale: number;
+    opacity: number;
+    progress: number;
+  }>(() => ({
+    items: data.map((d, i) => ({ ...d, origIdx: i })),
+    spinOffset: 0,
+    liftOffset: 0,
+    scale: 1,
+    shadowScale: 1,
+    opacity: 1,
+    progress: 1,
+  }));
+
+  // Animate center numeric value cleanly when centerValue is a percentage or integer
+  const parsedCenter = useMemo(() => {
+    const clean = centerValue.trim();
+    const isPct = clean.endsWith('%');
+    const numericStr = clean.replace(/%/g, '').replace(/\./g, '').replace(',', '.');
+    const num = Number(numericStr);
+    if (!Number.isFinite(num) || clean === '—' || clean === '') return null;
+    const decMatch = clean.match(/,(\d+)/);
+    const decimals = decMatch ? decMatch[1].length : 0;
+    return { num, isPct, decimals };
+  }, [centerValue]);
+
+  const currentCenterNumRef = useRef<number>(parsedCenter?.num ?? 0);
+  const [animCenterDisplay, setAnimCenterDisplay] = useState<string>(centerValue);
+
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const targetMap = new Map<string, { value: number; color: string; slice: Donut3DSlice; origIdx: number }>();
+    data.forEach((d, idx) => {
+      targetMap.set(d.name, { value: Math.max(0, d.value), color: d.color, slice: d, origIdx: idx });
+    });
+
+    if (prefersReduced || total <= 0) {
+      currentValuesRef.current = new Map(
+        Array.from(targetMap.entries()).map(([k, v]) => [k, { value: v.value, color: v.color }])
+      );
+      setAnimFrame({
+        items: data.map((d, i) => ({ ...d, origIdx: i })),
+        spinOffset: 0,
+        liftOffset: 0,
+        scale: 1,
+        shadowScale: 1,
+        opacity: 1,
+        progress: 1,
+      });
+      if (parsedCenter) {
+        currentCenterNumRef.current = parsedCenter.num;
+        setAnimCenterDisplay(centerValue);
+      } else {
+        setAnimCenterDisplay(centerValue);
+      }
+      hasMountedRef.current = true;
+      return;
+    }
+
+    const isInitial = !hasMountedRef.current;
+    const mergedKeys = new Set<string>([
+      ...Array.from(currentValuesRef.current.keys()),
+      ...Array.from(targetMap.keys()),
+    ]);
+
+    const transitions = Array.from(mergedKeys).map((name) => {
+      const target = targetMap.get(name);
+      const prev = currentValuesRef.current.get(name);
+      const fromVal = isInitial ? 0 : prev?.value ?? 0;
+      const toVal = target?.value ?? 0;
+      const baseSlice: Donut3DSlice = target?.slice ?? {
+        name,
+        value: 0,
+        color: prev?.color ?? '#CBD5E1',
+      };
+      return {
+        name,
+        baseSlice,
+        color: target?.color ?? prev?.color ?? '#CBD5E1',
+        origIdx: target?.origIdx ?? -1,
+        fromVal,
+        toVal,
+      };
+    });
+
+    const fromCenterNum = isInitial ? 0 : currentCenterNumRef.current;
+    const toCenterNum = parsedCenter?.num ?? 0;
+
+    hasMountedRef.current = true;
+    const duration = isInitial ? 820 : 720;
+    const spinStart = isInitial ? -0.45 : -0.11;
+    const start = performance.now();
+    let raf = 0;
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      // Smooth easeOutQuart for ring angles
+      const eased = 1 - Math.pow(1 - t, 4);
+      // Delicate breath curve (0 -> peak -> 0) on filter change so 3D ring feels alive
+      const breath = isInitial ? 0 : Math.sin(t * Math.PI) * (1 - t * 0.35);
+
+      const nextMap = new Map<string, { value: number; color: string }>();
+      const nextItems: (Donut3DSlice & { origIdx: number })[] = [];
+
+      for (const tr of transitions) {
+        const val = Math.max(0, tr.fromVal + (tr.toVal - tr.fromVal) * eased);
+        if (val > 0.001 || tr.toVal > 0) {
+          nextMap.set(tr.name, { value: val, color: tr.color });
+          nextItems.push({
+            ...tr.baseSlice,
+            value: isInitial ? Math.max(0.01, tr.toVal * eased) : val,
+            color: tr.color,
+            origIdx: tr.origIdx,
+          });
+        }
+      }
+
+      // Preserve target order for deterministic painter ordering
+      nextItems.sort((a, b) => {
+        if (a.origIdx >= 0 && b.origIdx >= 0) return a.origIdx - b.origIdx;
+        if (a.origIdx >= 0) return -1;
+        if (b.origIdx >= 0) return 1;
+        return 0;
+      });
+
+      currentValuesRef.current = nextMap;
+
+      if (parsedCenter) {
+        const nextNum = fromCenterNum + (toCenterNum - fromCenterNum) * eased;
+        currentCenterNumRef.current = nextNum;
+        setAnimCenterDisplay(
+          parsedCenter.isPct
+            ? fmtPct(nextNum, parsedCenter.decimals)
+            : fmtInt(Math.round(nextNum))
+        );
+      } else {
+        setAnimCenterDisplay(centerValue);
+      }
+
+      setAnimFrame({
+        items: nextItems,
+        spinOffset: spinStart * (1 - eased),
+        liftOffset: isInitial ? 14 * (1 - eased) : -4.5 * breath,
+        scale: isInitial ? 0.91 + 0.09 * eased : 1 + 0.025 * breath,
+        shadowScale: isInitial ? 0.88 + 0.12 * eased : 1 - 0.03 * breath,
+        opacity: isInitial ? Math.min(1, t * 2.2) : 1,
+        progress: t,
+      });
+
+      if (t < 1) {
+        raf = requestAnimationFrame(tick);
+      } else {
+        currentValuesRef.current = new Map(
+          Array.from(targetMap.entries()).map(([k, v]) => [k, { value: v.value, color: v.color }])
+        );
+        setAnimFrame({
+          items: data.map((d, i) => ({ ...d, origIdx: i })),
+          spinOffset: 0,
+          liftOffset: 0,
+          scale: 1,
+          shadowScale: 1,
+          opacity: 1,
+          progress: 1,
+        });
+        if (parsedCenter) {
+          currentCenterNumRef.current = parsedCenter.num;
+        }
+        setAnimCenterDisplay(centerValue);
+      }
+    };
+
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [dataSignature, total, centerValue]);
 
   const cx = 150;
   const cy = 88;
@@ -166,12 +377,17 @@ export function Donut3DChart({
   const rxInner = 64;
   const ryInner = rxInner * tiltRatio;
 
+  const animTotal = useMemo(
+    () => animFrame.items.reduce((sum, d) => sum + Math.max(0, d.value), 0),
+    [animFrame.items]
+  );
+
   const slices = useMemo(() => {
-    if (total <= 0) return [];
-    let cursor = -Math.PI * 0.5;
-    const gap = data.length > 1 ? 0.032 : 0;
-    return data.map((item, idx) => {
-      const share = Math.max(0, item.value) / total;
+    if (animTotal <= 0) return [];
+    let cursor = -Math.PI * 0.5 + animFrame.spinOffset;
+    const gap = animFrame.items.length > 1 ? 0.032 : 0;
+    return animFrame.items.map((item, idx) => {
+      const share = Math.max(0, item.value) / animTotal;
       const sweep = Math.max(0.02, share * Math.PI * 2 - gap);
       const start = cursor + gap * 0.5;
       const end = Math.min(start + sweep, cursor + share * Math.PI * 2);
@@ -188,20 +404,29 @@ export function Donut3DChart({
         dy: Math.sin(mid) * 4,
       };
     });
-  }, [data, total]);
+  }, [animFrame.items, animFrame.spinOffset, animTotal]);
 
-  const activeSlice = hoveredIdx !== null ? slices[hoveredIdx] : null;
+  const focusOrigIdx = enableClickInfo && selectedIdx !== null ? selectedIdx : hoveredIdx;
+  const activeSlice =
+    focusOrigIdx !== null ? slices.find((s) => s.origIdx === focusOrigIdx) ?? null : null;
+
+  const handleSliceClick = (origIdx: number) => {
+    if (!enableClickInfo || origIdx < 0) return;
+    const next = selectedIdx === origIdx ? null : origIdx;
+    setSelectedIdx(next);
+    if (onSliceSelect) onSliceSelect(next !== null ? data[next] : null);
+  };
 
   // Front-half outer wall segments (0..PI) sorted by sin(mid) so painter's order is crisp
   const frontOuterWalls = useMemo(() => {
     const parts: {
+      origIdx: number;
       idx: number;
       path: string;
       fill: string;
       order: number;
     }[] = [];
     for (const s of slices) {
-      // Split across 0..PI in 2-degree chunks? Simply sample normalized segments intersecting [0, PI]
       const samples = 24;
       const step = (s.end - s.start) / samples;
       for (let i = 0; i < samples; i++) {
@@ -210,6 +435,7 @@ export function Donut3DChart({
         const m = (a0 + a1) * 0.5;
         if (Math.sin(m) > -0.02) {
           parts.push({
+            origIdx: s.origIdx,
             idx: s.idx,
             path: buildSideWallPath(cx, cy, rxOuter, ryOuter, a0, a1 + 0.004, depth),
             fill: shadeHex(s.color, 0.56 + 0.16 * (1 - Math.abs(Math.cos(m)))),
@@ -224,6 +450,7 @@ export function Donut3DChart({
   // Back-half inner wall segments (-PI..0) visible inside the donut hole
   const backInnerWalls = useMemo(() => {
     const parts: {
+      origIdx: number;
       idx: number;
       path: string;
       fill: string;
@@ -238,6 +465,7 @@ export function Donut3DChart({
         const m = (a0 + a1) * 0.5;
         if (Math.sin(m) <= 0.02) {
           parts.push({
+            origIdx: s.origIdx,
             idx: s.idx,
             path: buildSideWallPath(cx, cy, rxInner, ryInner, a0, a1 + 0.004, depth),
             fill: shadeHex(s.color, 0.48),
@@ -260,7 +488,7 @@ export function Donut3DChart({
         aria-label={`Diagram donat 3D: ${centerLabel}`}
       >
         <defs>
-          <radialGradient id="donut3d-shadow" cx="50%" cy="50%" r="50%">
+          <radialGradient id={shadowGradId} cx="50%" cy="50%" r="50%">
             <stop offset="0%" stopColor="#14261E" stopOpacity="0.22" />
             <stop offset="68%" stopColor="#14261E" stopOpacity="0.08" />
             <stop offset="100%" stopColor="#14261E" stopOpacity="0" />
@@ -268,20 +496,25 @@ export function Donut3DChart({
         </defs>
 
         {/* Ground contact shadow */}
-        <ellipse cx={cx} cy={cy + depth + 10} rx={rxOuter + 12} ry={ryOuter + 10} fill="url(#donut3d-shadow)" />
+        <ellipse
+          cx={cx}
+          cy={cy + depth + 10}
+          rx={(rxOuter + 12) * animFrame.shadowScale}
+          ry={(ryOuter + 10) * animFrame.shadowScale}
+          fill={`url(#${shadowGradId})`}
+        />
 
         {/* 3D Animated ring group */}
         <g
           style={{
-            transform: mounted ? 'translateY(0px) scale(1)' : 'translateY(14px) scale(0.92)',
-            opacity: mounted ? 1 : 0,
+            transform: `translateY(${animFrame.liftOffset}px) scale(${animFrame.scale})`,
+            opacity: animFrame.opacity,
             transformOrigin: `${cx}px ${cy}px`,
-            transition: 'transform 0.65s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.45s ease',
           }}
         >
           {/* Back inner cylinder walls */}
           {backInnerWalls.map((w, i) => {
-            const isActive = hoveredIdx === w.idx;
+            const isActive = focusOrigIdx !== null && focusOrigIdx === w.origIdx;
             const s = slices[w.idx];
             return (
               <path
@@ -289,7 +522,7 @@ export function Donut3DChart({
                 d={w.path}
                 fill={w.fill}
                 style={{
-                  transform: isActive ? `translate(${s.dx}px, ${s.dy - 7}px)` : 'translate(0, 0)',
+                  transform: isActive && s ? `translate(${s.dx}px, ${s.dy - 7}px)` : 'translate(0, 0)',
                   transition: 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
                 }}
               />
@@ -298,7 +531,7 @@ export function Donut3DChart({
 
           {/* Front outer cylinder walls */}
           {frontOuterWalls.map((w, i) => {
-            const isActive = hoveredIdx === w.idx;
+            const isActive = focusOrigIdx !== null && focusOrigIdx === w.origIdx;
             const s = slices[w.idx];
             return (
               <path
@@ -306,7 +539,7 @@ export function Donut3DChart({
                 d={w.path}
                 fill={w.fill}
                 style={{
-                  transform: isActive ? `translate(${s.dx}px, ${s.dy - 7}px)` : 'translate(0, 0)',
+                  transform: isActive && s ? `translate(${s.dx}px, ${s.dy - 7}px)` : 'translate(0, 0)',
                   transition: 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
                 }}
               />
@@ -315,15 +548,18 @@ export function Donut3DChart({
 
           {/* Top bevelled faces */}
           {slices.map((s) => {
-            const isActive = hoveredIdx === s.idx;
-            const isDimmed = hoveredIdx !== null && !isActive;
+            const isActive = focusOrigIdx !== null && focusOrigIdx === s.origIdx;
+            const isDimmed = focusOrigIdx !== null && !isActive;
             const topPath = buildArcPath(cx, cy, rxOuter, ryOuter, rxInner, ryInner, s.start, s.end);
             return (
               <g
                 key={s.name}
-                className="donut-3d-slice"
-                onMouseEnter={() => setHoveredIdx(s.idx)}
+                className={`donut-3d-slice ${enableClickInfo ? 'cursor-pointer' : ''}`}
+                onMouseEnter={() => {
+                  if (s.origIdx >= 0) setHoveredIdx(s.origIdx);
+                }}
                 onMouseLeave={() => setHoveredIdx(null)}
+                onClick={() => handleSliceClick(s.origIdx)}
                 style={{
                   transform: isActive ? `translate(${s.dx}px, ${s.dy - 7}px)` : 'translate(0, 0)',
                   opacity: isDimmed ? 0.55 : 1,
@@ -358,26 +594,32 @@ export function Donut3DChart({
         </g>
 
         {/* Crisp Center Value */}
-        <g pointerEvents="none" textAnchor="middle">
+        <g
+          pointerEvents="none"
+          textAnchor="middle"
+          style={{
+            transform: `translateY(${animFrame.liftOffset * 0.4}px)`,
+          }}
+        >
           <text
             x={cx}
             y={cy - 1}
-            fill="#14261E"
+            fill="var(--theme-ink)"
             fontSize="24"
             fontWeight="700"
             className="font-num"
           >
-            {activeSlice ? fmtPct(activeSlice.share * 100, 1) : centerValue}
+            {activeSlice ? fmtPct(activeSlice.share * 100, 1) : animCenterDisplay}
           </text>
-          <text x={cx} y={cy + 16} fill="#52655C" fontSize="11" fontWeight="600">
+          <text x={cx} y={cy + 16} fill="var(--theme-ink-soft)" fontSize="11" fontWeight="600">
             {activeSlice ? activeSlice.name : centerLabel}
           </text>
         </g>
       </svg>
 
       {/* Interactive hover readout bar */}
-      {activeSlice && (
-        <div className="pointer-events-none absolute top-0 right-0 px-2.5 py-1.5 rounded-lg bg-[#14261E] text-white text-[11px] shadow-md">
+      {activeSlice && activeSlice.origIdx >= 0 && data[activeSlice.origIdx] && (
+        <div className="pointer-events-none absolute top-0 right-0 px-2.5 py-1.5 rounded-lg bg-hero text-white text-[11px] shadow-md">
           <div className="flex items-center gap-1.5 font-semibold">
             <span
               className="w-2 h-2 rounded-full"
@@ -386,7 +628,7 @@ export function Donut3DChart({
             <span>{activeSlice.name}</span>
           </div>
           <p className="font-num text-emerald-200 mt-0.5">
-            {fmtInt(activeSlice.value)}
+            {fmtInt(data[activeSlice.origIdx].value)}
             {unitLabel ? ` ${unitLabel}` : ''} · {fmtPct(activeSlice.share * 100, 1)}
           </p>
         </div>
@@ -396,7 +638,7 @@ export function Donut3DChart({
 }
 
 /* -------------------------------------------------------------------------- */
-/* 3D Perspective Funnel Stage (tapered isometric slabs with shadow depth)    */
+/* 3D Perspective Funnel Stage (tapered isometric slabs + click-to-inspect)   */
 /* -------------------------------------------------------------------------- */
 export interface Funnel3DStep {
   label: string;
@@ -404,6 +646,7 @@ export interface Funnel3DStep {
   pct: number;
   color: string;
   sideColor?: string;
+  insight?: string;
 }
 
 interface Funnel3DStageProps {
@@ -413,16 +656,30 @@ interface Funnel3DStageProps {
 
 export function Funnel3DStage({ steps, unitText = 'outlet' }: Funnel3DStageProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+
+  const focusIdx = selectedIdx !== null ? selectedIdx : hoveredIdx;
+  const activeStep = focusIdx !== null ? steps[focusIdx] : null;
+  const prevStep = focusIdx !== null && focusIdx > 0 ? steps[focusIdx - 1] : null;
+  const stageConversion =
+    activeStep && prevStep && prevStep.value > 0
+      ? (activeStep.value / prevStep.value) * 100
+      : null;
+  const gapCount =
+    activeStep && prevStep ? Math.max(0, prevStep.value - activeStep.value) : 0;
 
   return (
-    <div className="relative py-2">
+    <div className="relative py-2 space-y-4">
       <div className="flex flex-col items-center gap-2.5">
         {steps.map((step, idx) => {
           const widthPct = Math.max(36, Math.min(100, step.pct));
           const topRatio = Math.max(widthPct, 42);
           const nextStep = steps[idx + 1];
           const bottomRatio = nextStep ? Math.max(30, Math.min(topRatio - 2, nextStep.pct)) : Math.max(26, topRatio - 12);
+          const isSelected = selectedIdx === idx;
           const isHovered = hoveredIdx === idx;
+          const isActive = isSelected || (selectedIdx === null && isHovered);
+          const isDimmed = focusIdx !== null && focusIdx !== idx;
           const isLight = step.color === '#CBD5E1';
           const depthColor = step.sideColor || shadeHex(step.color, 0.72);
 
@@ -430,40 +687,56 @@ export function Funnel3DStage({ steps, unitText = 'outlet' }: Funnel3DStageProps
           const bottomInsetPct = Math.max(0, Math.min(18, ((topRatio - bottomRatio) / topRatio) * 45));
 
           return (
-            <div
+            <button
               key={step.label}
-              className="report-slab-enter w-full grid grid-cols-12 items-center gap-3 sm:gap-4"
-              style={{ ['--reveal-delay' as string]: `${idx * 90}ms` }}
+              type="button"
+              onClick={() => setSelectedIdx(isSelected ? null : idx)}
               onMouseEnter={() => setHoveredIdx(idx)}
               onMouseLeave={() => setHoveredIdx(null)}
+              aria-pressed={isSelected}
+              className="report-slab-enter w-full grid grid-cols-12 items-center gap-3 sm:gap-4 text-left cursor-pointer rounded-xl px-2 py-1 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-accent/30"
+              style={{
+                ['--reveal-delay' as string]: `${idx * 90}ms`,
+                opacity: isDimmed ? 0.48 : 1,
+                backgroundColor: isSelected ? '#F4F9F7' : 'transparent',
+              }}
             >
               <div className="col-span-4 sm:col-span-3 text-right sm:text-left">
-                <p className="text-xs sm:text-sm font-bold text-[#14261E]">{step.label}</p>
-                <p className="text-[11px] text-[#64756D] font-num">
-                  {fmtPct(step.pct, 1)} konversi
+                <p className={`text-xs sm:text-sm font-bold ${isActive ? 'text-accent-text' : 'text-ink'}`}>
+                  {step.label}
+                </p>
+                <p className="text-[11px] text-ink-muted font-num">
+                  {fmtPct(step.pct, 1)} dari populasi
                 </p>
               </div>
 
               <div className="col-span-6 sm:col-span-7 flex justify-center">
                 <div
-                  className="funnel-3d-tier relative flex flex-col items-center"
+                  className="funnel-3d-tier relative flex flex-col items-center transition-transform duration-200"
                   style={{
                     width: `${topRatio}%`,
-                    filter: isHovered ? 'drop-shadow(0 12px 16px rgba(20,38,30,0.22))' : 'drop-shadow(0 6px 10px rgba(20,38,30,0.12))',
+                    transform: isSelected
+                      ? 'translateY(-4px) scale(1.03)'
+                      : isHovered
+                      ? 'translateY(-2px) scale(1.015)'
+                      : 'translateY(0) scale(1)',
+                    filter: isActive
+                      ? 'drop-shadow(0 12px 18px rgba(20,38,30,0.24))'
+                      : 'drop-shadow(0 6px 10px rgba(20,38,30,0.12))',
                   }}
                 >
                   {/* Top bevel face */}
                   <div
                     className="w-full h-11 sm:h-12 flex items-center justify-center relative"
                     style={{
-                      background: `linear-gradient(180deg, ${shadeHex(step.color, 1.12)} 0%, ${step.color} 100%)`,
+                      background: `linear-gradient(180deg, ${shadeHex(step.color, isActive ? 1.18 : 1.12)} 0%, ${step.color} 100%)`,
                       clipPath: `polygon(0% 0%, 100% 0%, ${(100 - bottomInsetPct).toFixed(1)}% 100%, ${bottomInsetPct.toFixed(1)}% 100%)`,
                       borderRadius: '6px',
                     }}
                   >
                     <span
                       className={`font-num text-xs sm:text-sm font-bold tracking-tight ${
-                        isLight ? 'text-[#14261E]' : 'text-white'
+                        isLight ? 'text-ink' : 'text-white'
                       }`}
                     >
                       {fmtPct(step.pct, 1)}
@@ -483,14 +756,65 @@ export function Funnel3DStage({ steps, unitText = 'outlet' }: Funnel3DStageProps
               </div>
 
               <div className="col-span-2 text-right">
-                <p className="font-num text-sm sm:text-base font-bold text-[#14261E]">
+                <p className={`font-num text-sm sm:text-base font-bold ${isActive ? 'text-accent-text' : 'text-ink'}`}>
                   {fmtInt(step.value)}
                 </p>
-                <p className="text-[10px] text-[#64756D]">{unitText}</p>
+                <p className="text-[10px] text-ink-muted">{unitText}</p>
               </div>
-            </div>
+            </button>
           );
         })}
+      </div>
+
+      {/* Interactive click info strip */}
+      <div className="pt-3 border-t border-divider">
+        {activeStep ? (
+          <div className="rounded-xl bg-accent-soft border border-accent-border px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: activeStep.color }}
+                />
+                <span className="font-display text-sm font-bold text-ink">
+                  {activeStep.label}
+                </span>
+                <span className="font-num text-xs font-bold text-accent-text">
+                  {fmtInt(activeStep.value)} {unitText}
+                </span>
+                {stageConversion !== null && prevStep && (
+                  <span className="text-[11px] font-medium text-ink-soft">
+                    · Konversi {fmtPct(stageConversion, 1)} dari {prevStep.label}
+                  </span>
+                )}
+                {gapCount > 0 && (
+                  <span className="text-[11px] font-semibold text-[#D97706]">
+                    · Selisih {fmtInt(gapCount)} {unitText}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-ink-soft">
+                {activeStep.insight ||
+                  (prevStep
+                    ? `Dari ${fmtInt(prevStep.value)} ${unitText} di tahap ${prevStep.label}, sebanyak ${fmtInt(activeStep.value)} berhasil melaju ke tahap ini.`
+                    : `Merupakan populasi acuan awal (${fmtInt(activeStep.value)} ${unitText}) untuk menghitung penetrasi distribusi.`)}
+              </p>
+            </div>
+            {selectedIdx !== null && (
+              <button
+                type="button"
+                onClick={() => setSelectedIdx(null)}
+                className="text-[11px] font-semibold text-ink-soft hover:text-ink cursor-pointer whitespace-nowrap"
+              >
+                Tutup detail
+              </button>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-accent-text font-medium text-center">
+            Klik salah satu lapisan funnel 3D di atas untuk melihat angka konversi dan peluang peningkatan
+          </p>
+        )}
       </div>
     </div>
   );

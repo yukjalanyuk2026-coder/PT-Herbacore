@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, Download, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { Calendar, CheckCircle2, ClipboardCheck, Download, Palette, TrendingDown, TrendingUp, X } from 'lucide-react';
 import {
+  BackupEnvelope,
   DisplayUnit,
   NavTab,
   PduDataset,
   PduId,
+  ProductAliasRule,
   UnitOverrideRule,
   UploadParseResult,
 } from './types/data';
@@ -15,8 +17,10 @@ import { aggregatePduDataset, exportConsolidatedMasterExcel } from './lib/excelP
 import {
   clearDatasetsStorage,
   loadDatasetsFromStorage,
+  loadProductAliases,
   loadUnitRules,
   saveDatasetsToStorage,
+  saveProductAliases,
   saveUnitRules,
 } from './lib/storage';
 import Header from './components/Header';
@@ -27,26 +31,66 @@ import StockView from './components/StockView';
 import OutletView from './components/OutletView';
 import ProductSalesView from './components/ProductSalesView';
 import UploadModal from './components/UploadModal';
+import PostUploadAuditModal from './components/PostUploadAuditModal';
+import {
+  StockAdjustmentEntry,
+  computeStockReconciliation,
+  loadStockAdjustments,
+} from './lib/stockReconciliation';
 import FloatingAssistant from './components/FloatingAssistant';
+import ThemePanel from './components/ThemePanel';
+import { useCardTilt3D } from './hooks/useCardTilt3D';
+import {
+  ThemePreferences,
+  applyThemeToDocument,
+  loadThemePreferences,
+  saveThemePreferences,
+} from './lib/theme';
 
 export default function App() {
+  useCardTilt3D();
   const [datasets, setDatasets] = useState<Record<PduId, PduDataset>>(INITIAL_SNAPSHOT_DATASETS);
   const [unitRules, setUnitRules] = useState<UnitOverrideRule[]>([]);
+  const [productAliases, setProductAliases] = useState<ProductAliasRule[]>([]);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [selectedPdu, setSelectedPdu] = useState<PduId | 'all'>('all');
+  const [selectedYear, setSelectedYear] = useState<number | 'all'>('all');
   const [selectedMonth, setSelectedMonth] = useState<number | 'all'>('all');
   const [unit, setUnit] = useState<DisplayUnit>('karton');
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadTargetPdu, setUploadTargetPdu] = useState<PduId | undefined>(undefined);
+  const [auditModalPdus, setAuditModalPdus] = useState<PduId[] | null>(null);
+  const [auditModalMode, setAuditModalMode] = useState<'upload' | 'manual'>('upload');
+  const [stockAdjustments, setStockAdjustments] = useState<StockAdjustmentEntry[]>(() =>
+    loadStockAdjustments()
+  );
   const [toast, setToast] = useState<string | null>(null);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [themePrefs, setThemePrefs] = useState<ThemePreferences>(() => loadThemePreferences());
+
+  useEffect(() => {
+    applyThemeToDocument(themePrefs);
+    saveThemePreferences(themePrefs);
+
+    if (themePrefs.mode !== 'device' || typeof window === 'undefined') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = () => applyThemeToDocument(themePrefs);
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, [themePrefs]);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [saved, rules] = await Promise.all([loadDatasetsFromStorage(), loadUnitRules()]);
+      const [saved, rules, aliases] = await Promise.all([
+        loadDatasetsFromStorage(),
+        loadUnitRules(),
+        loadProductAliases(),
+      ]);
       if (!active) return;
       if (saved) setDatasets(saved);
       if (rules && rules.length > 0) setUnitRules(rules);
+      if (aliases && aliases.length > 0) setProductAliases(aliases);
     })();
     return () => {
       active = false;
@@ -58,10 +102,27 @@ export default function App() {
     setTimeout(() => setToast(null), 3500);
   };
 
+  useEffect(() => {
+    const syncAdj = () => setStockAdjustments(loadStockAdjustments());
+    window.addEventListener('herbacore:adjustments-updated', syncAdj);
+    return () => window.removeEventListener('herbacore:adjustments-updated', syncAdj);
+  }, []);
+
   const metrics = useMemo(
-    () => computeCombinedMetrics(datasets, selectedPdu, selectedMonth),
-    [datasets, selectedPdu, selectedMonth]
+    () => computeCombinedMetrics(datasets, selectedPdu, selectedMonth, selectedYear),
+    [datasets, selectedPdu, selectedMonth, selectedYear]
   );
+
+  const auditAlertCount = useMemo(() => {
+    const rec = computeStockReconciliation(
+      datasets,
+      stockAdjustments,
+      selectedPdu,
+      selectedYear,
+      selectedMonth
+    );
+    return rec.mismatchCount + rec.carryOverMismatchCount;
+  }, [datasets, stockAdjustments, selectedPdu, selectedYear, selectedMonth]);
 
   const handleOpenUpload = (pduId?: PduId) => {
     setUploadTargetPdu(pduId);
@@ -86,16 +147,39 @@ export default function App() {
     showToast('Aturan konversi satuan disimpan');
   };
 
+  const handleSaveProductAliases = (aliases: ProductAliasRule[]) => {
+    setProductAliases(aliases);
+    saveProductAliases(aliases);
+    showToast('Alias nama produk disimpan & akan otomatis dikenali');
+  };
+
+  const handleRestoreBackup = (envelope: BackupEnvelope) => {
+    setDatasets(envelope.datasets);
+    setUnitRules(envelope.unitRules);
+    setProductAliases(envelope.productAliases);
+    saveDatasetsToStorage(envelope.datasets);
+    saveUnitRules(envelope.unitRules);
+    saveProductAliases(envelope.productAliases);
+    setSelectedPdu('all');
+    setSelectedYear('all');
+    setSelectedMonth('all');
+    setAuditModalMode('upload');
+    setAuditModalPdus(PDU_PROFILES.map((p) => p.id));
+    showToast('Backup 5 PDU berhasil dipulihkan ke dashboard');
+  };
+
   const handleResetSnapshot = async () => {
     await clearDatasetsStorage();
     setDatasets(INITIAL_SNAPSHOT_DATASETS);
     setSelectedPdu('all');
+    setSelectedYear('all');
+    setSelectedMonth('all');
     setUploadOpen(false);
     showToast('Data dikembalikan ke snapshot awal');
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F7F6] flex flex-col">
+    <div className="min-h-screen bg-canvas text-ink flex flex-col transition-colors duration-200">
       <Header
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -106,14 +190,14 @@ export default function App() {
       <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-1">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Distributor Filter Segmented Bar */}
-          <div className="flex items-center gap-1 p-1 bg-white border border-[#E2E8E5] rounded-xl overflow-x-auto max-w-full">
+          <div className="flex items-center gap-1 p-1 bg-surface border border-hairline rounded-xl overflow-x-auto max-w-full">
             <button
               type="button"
               onClick={() => setSelectedPdu('all')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 selectedPdu === 'all'
-                  ? 'bg-[#14261E] text-white'
-                  : 'text-[#52655C] hover:text-[#14261E]'
+                  ? 'bg-hero text-white'
+                  : 'text-ink-soft hover:text-ink'
               }`}
             >
               Semua 5 PDU
@@ -125,8 +209,8 @@ export default function App() {
                 onClick={() => setSelectedPdu(p.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   selectedPdu === p.id
-                    ? 'bg-[#0F766E] text-white'
-                    : 'text-[#52655C] hover:text-[#14261E]'
+                    ? 'bg-accent text-on-accent'
+                    : 'text-ink-soft hover:text-ink'
                 }`}
               >
                 {p.shortName}
@@ -136,11 +220,35 @@ export default function App() {
 
           {/* Right controls: Month filter + Unit toggle + Quick Export */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Year Filter (shown automatically when >1 year exists in data) */}
+            {metrics.availableYears.length > 1 && (
+              <select
+                aria-label="Filter tahun"
+                value={selectedYear === 'all' ? 'all' : String(selectedYear)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedYear(val === 'all' ? 'all' : Number(val));
+                }}
+                className={`px-3 py-2 rounded-xl border text-xs font-semibold font-num transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+                  selectedYear !== 'all'
+                    ? 'bg-accent-soft border-accent-border text-accent-text'
+                    : 'bg-surface border-hairline text-ink hover:border-accent-text'
+                }`}
+              >
+                <option value="all">Semua Tahun</option>
+                {metrics.availableYears.map((yr) => (
+                  <option key={yr} value={String(yr)}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+            )}
+
             {/* Month Period Filter (Januari - Desember) */}
             <div className="relative inline-flex items-center">
               <Calendar
                 aria-hidden="true"
-                className="w-3.5 h-3.5 text-[#0F766E] absolute left-3 pointer-events-none"
+                className="w-3.5 h-3.5 text-accent-text absolute left-3 pointer-events-none"
               />
               <select
                 aria-label="Filter periode bulan"
@@ -149,10 +257,10 @@ export default function App() {
                   const val = e.target.value;
                   setSelectedMonth(val === 'all' ? 'all' : Number(val));
                 }}
-                className={`pl-8 pr-7 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30 ${
+                className={`pl-8 pr-7 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent/30 ${
                   selectedMonth !== 'all'
-                    ? 'bg-[#E6F4F1] border-[#0F766E]/40 text-[#0F766E]'
-                    : 'bg-white border-[#E2E8E5] text-[#14261E] hover:border-[#0F766E]'
+                    ? 'bg-accent-soft border-accent-border text-accent-text'
+                    : 'bg-surface border-hairline text-ink hover:border-accent-text'
                 }`}
               >
                 <option value="all">Semua Bulan</option>
@@ -168,14 +276,14 @@ export default function App() {
               </select>
             </div>
 
-            <div className="flex items-center gap-0.5 p-1 bg-white border border-[#E2E8E5] rounded-xl">
+            <div className="flex items-center gap-0.5 p-1 bg-surface border border-hairline rounded-xl">
               <button
                 type="button"
                 onClick={() => setUnit('karton')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   unit === 'karton'
-                    ? 'bg-[#14261E] text-white'
-                    : 'text-[#52655C] hover:text-[#14261E]'
+                    ? 'bg-hero text-white'
+                    : 'text-ink-soft hover:text-ink'
                 }`}
               >
                 Karton
@@ -185,8 +293,8 @@ export default function App() {
                 onClick={() => setUnit('pcs')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   unit === 'pcs'
-                    ? 'bg-[#14261E] text-white'
-                    : 'text-[#52655C] hover:text-[#14261E]'
+                    ? 'bg-hero text-white'
+                    : 'text-ink-soft hover:text-ink'
                 }`}
               >
                 PCS
@@ -195,31 +303,68 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => {
+                setAuditModalMode('manual');
+                setAuditModalPdus(selectedPdu === 'all' ? PDU_PROFILES.map((p) => p.id) : [selectedPdu]);
+              }}
+              title="Buka layar rekonsiliasi & audit selisih stok otomatis"
+              className="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface border border-hairline text-xs font-semibold text-ink hover:border-accent-text hover:text-accent-text transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <ClipboardCheck className="w-3.5 h-3.5 text-accent-text" />
+              <span className="hidden sm:inline">Audit Stok</span>
+              {auditAlertCount > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.5 rounded-md bg-[#FEF3C7] text-[#B45309] dark:bg-[#78350F]/40 dark:text-[#FBBF24] text-[10px] font-num font-bold leading-none">
+                  {auditAlertCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => exportConsolidatedMasterExcel(datasets)}
               title="Download 1 file Excel Master gabungan 5 PDU"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E2E8E5] text-xs font-semibold text-[#14261E] hover:border-[#0F766E] hover:text-[#0F766E] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface border border-hairline text-xs font-semibold text-ink hover:border-accent-text hover:text-accent-text transition-colors whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Master Excel</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setThemeOpen((prev) => !prev)}
+              aria-expanded={themeOpen}
+              aria-label="Ubah tema dan warna tampilan"
+              title="Ubah tema (Terang / Gelap / Warna)"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                themeOpen
+                  ? 'bg-accent text-on-accent border-accent'
+                  : 'bg-surface border-hairline text-ink hover:border-accent-text hover:text-accent-text'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Tema</span>
             </button>
           </div>
         </div>
 
         {/* Month-over-Month Comparison Strip (visible only when a single month is selected) */}
         {metrics.monthComparison && (
-          <div className="mt-3 px-4 py-3 rounded-xl bg-white border border-[#0F766E]/25 flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-3 px-4 py-3 rounded-xl bg-surface border border-accent-border flex flex-wrap items-center justify-between gap-3">
             {metrics.monthComparison.hasData ? (
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
                 <div>
-                  <span className="text-[#64756D]">Periode aktif: </span>
-                  <span className="font-display font-bold text-[#14261E]">
-                    {metrics.monthComparison.monthName} 2026
+                  <span className="text-ink-muted">Periode aktif: </span>
+                  <span className="font-display font-bold text-ink">
+                    {metrics.monthComparison.monthName}{' '}
+                    {metrics.selectedYear !== 'all'
+                      ? metrics.selectedYear
+                      : metrics.availableYears[metrics.availableYears.length - 1] || 2026}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-1.5 tabular-nums">
-                  <span className="text-[#64756D]">Realisasi:</span>
-                  <span className="font-num font-bold text-[#14261E]">
+                  <span className="text-ink-muted">Realisasi:</span>
+                  <span className="font-num font-bold text-ink">
                     {unit === 'karton'
                       ? `${fmtDec(metrics.monthComparison.realisasiKarton, 1)} Ktn`
                       : `${fmtCompact(metrics.monthComparison.realisasiPcs)} PCS`}
@@ -229,7 +374,7 @@ export default function App() {
                       <span
                         className={`inline-flex items-center gap-0.5 font-num font-semibold ${
                           metrics.monthComparison.realisasiDeltaPct >= 0
-                            ? 'text-[#0F766E]'
+                            ? 'text-accent-text'
                             : 'text-[#DC2626]'
                         }`}
                       >
@@ -246,8 +391,8 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-1.5 tabular-nums">
-                  <span className="text-[#64756D]">Selling-In:</span>
-                  <span className="font-num font-bold text-[#14261E]">
+                  <span className="text-ink-muted">Selling-In:</span>
+                  <span className="font-num font-bold text-ink">
                     {unit === 'karton'
                       ? `${fmtDec(metrics.monthComparison.sellingInKarton, 1)} Ktn`
                       : `${fmtCompact(metrics.monthComparison.sellingInPcs)} PCS`}
@@ -255,24 +400,24 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-1.5 tabular-nums">
-                  <span className="text-[#64756D]">Outlet order:</span>
-                  <span className="font-num font-bold text-[#14261E]">
+                  <span className="text-ink-muted">Outlet order:</span>
+                  <span className="font-num font-bold text-ink">
                     {fmtInt(metrics.monthComparison.outletOrder)}
                   </span>
-                  <span className="text-[#0F766E] font-medium">
+                  <span className="text-accent-text font-medium">
                     (+{fmtInt(metrics.monthComparison.newOutlet)} baru)
                   </span>
                 </div>
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-3 text-xs">
-                <span className="font-semibold text-[#14261E]">
+                <span className="font-semibold text-ink">
                   Belum ada data bulan {metrics.monthComparison.monthName}
                 </span>
                 <button
                   type="button"
                   onClick={() => handleOpenUpload()}
-                  className="text-[#0F766E] font-semibold hover:underline cursor-pointer"
+                  className="text-accent-text font-semibold hover:underline cursor-pointer"
                 >
                   Upload Excel {metrics.monthComparison.monthName}
                 </button>
@@ -282,7 +427,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSelectedMonth('all')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#52655C] hover:text-[#14261E] whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-ink-soft hover:text-ink whitespace-nowrap cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
               Semua bulan
@@ -309,6 +454,8 @@ export default function App() {
             <DistributorView
               datasets={datasets}
               unit={unit}
+              selectedYear={metrics.selectedYear}
+              selectedMonth={metrics.selectedMonth}
               onSelectPdu={(id) => {
                 setSelectedPdu(id);
                 setActiveTab('overview');
@@ -328,7 +475,7 @@ export default function App() {
       </main>
 
       {/* Quiet minimal footer with live save status */}
-      <footer className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 border-t border-[#E2E8E5] flex flex-wrap items-center justify-between gap-2 text-xs text-[#64756D]">
+      <footer className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 border-t border-hairline flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
         <span>PT Herbacore · Konsolidasi Regional 5 PDU</span>
         {(() => {
           const uploadedList = Object.values(datasets).filter((d) => d.source === 'uploaded');
@@ -350,7 +497,7 @@ export default function App() {
               })
             : '';
           return (
-            <span className="inline-flex items-center gap-1.5 font-medium text-[#0F766E]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-accent-text">
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
               Tersimpan di browser: {uploadedList.length}/5 PDU dari Excel
               {formattedTime ? ` · Update ${formattedTime}` : ''}
@@ -365,10 +512,30 @@ export default function App() {
         initialPdu={uploadTargetPdu}
         datasets={datasets}
         unitRules={unitRules}
+        productAliases={productAliases}
         onClose={() => setUploadOpen(false)}
         onApplyUpload={handleApplyUpload}
+        onCommitComplete={(pdus) => {
+          setAuditModalMode('upload');
+          setAuditModalPdus(pdus);
+        }}
         onSaveUnitRules={handleSaveRules}
+        onSaveProductAliases={handleSaveProductAliases}
+        onRestoreBackup={handleRestoreBackup}
         onResetSnapshot={handleResetSnapshot}
+      />
+
+      {/* Automatic Post-Upload Stock Reconciliation & Audit Screen */}
+      <PostUploadAuditModal
+        isOpen={auditModalPdus !== null}
+        mode={auditModalMode}
+        uploadedPdus={auditModalPdus || []}
+        datasets={datasets}
+        onClose={() => setAuditModalPdus(null)}
+        onGoToStock={() => {
+          setAuditModalPdus(null);
+          setActiveTab('stok');
+        }}
       />
 
       {/* Draggable Floating AI Assistant (Herbi) */}
@@ -380,9 +547,17 @@ export default function App() {
         unit={unit}
       />
 
+      {/* Appearance & Color Theme Customizer Panel */}
+      <ThemePanel
+        isOpen={themeOpen}
+        prefs={themePrefs}
+        onChange={setThemePrefs}
+        onClose={() => setThemeOpen(false)}
+      />
+
       {/* Transient toast confirmation */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#14261E] text-white text-xs font-semibold shadow-lg">
+        <div className="fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-hero text-white text-xs font-semibold shadow-lg border border-white/10">
           <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
           <span>{toast}</span>
         </div>

@@ -11,61 +11,19 @@ import {
 import { Award, Layers, Box, BarChart3 } from 'lucide-react';
 import { CombinedViewMetrics } from '../lib/analytics';
 import { DisplayUnit } from '../types/data';
-import { PRODUCT_MASTER } from '../data/masterData';
+import {
+  HERBAL_CATEGORIES,
+  HerbalCategoryId,
+  PRODUCT_MASTER,
+  getSkuCategoryLabel,
+} from '../data/masterData';
 import { fmtCompact, fmtDec, fmtInt, fmtPct, fmtRupiahCompact, unitSuffix } from '../lib/format';
 import { AnimatedNumber } from './Chart3DVisuals';
-import ThreeBarChart3D, { ThreeBarDatum, ThreeBarSeries } from './ThreeBarChart3D';
+import InteractiveColumn3D, { Column3DDatum, Column3DSeries } from './InteractiveColumn3D';
 
 interface ProductSalesViewProps {
   metrics: CombinedViewMetrics;
   unit: DisplayUnit;
-}
-
-type HerbalCategoryId = 'all' | 'kapsida' | 'nitasan' | 'ambesir' | 'salep-velpo';
-
-interface HerbalCategoryDef {
-  id: HerbalCategoryId;
-  label: string;
-  desc: string;
-  skuCodes: string[];
-}
-
-const HERBAL_CATEGORIES: HerbalCategoryDef[] = [
-  {
-    id: 'all',
-    label: 'Semua Produk',
-    desc: 'Seluruh 9 SKU Master PT Herbacore',
-    skuCodes: PRODUCT_MASTER.map((p) => p.kode),
-  },
-  {
-    id: 'kapsida',
-    label: 'Kapsida',
-    desc: 'Seri pembersih darah & kesehatan kulit',
-    skuCodes: ['K05BT', 'K09BL', 'K09BT60'],
-  },
-  {
-    id: 'nitasan',
-    label: 'Nitasan',
-    desc: 'Seri kesehatan wanita & vitalitas',
-    skuCodes: ['H01BS', 'H14BT50'],
-  },
-  {
-    id: 'ambesir',
-    label: 'Ambesir',
-    desc: 'Seri perawatan wasir herbal',
-    skuCodes: ['K08BT12', 'K08BT24'],
-  },
-  {
-    id: 'salep-velpo',
-    label: 'Salep & Velpo',
-    desc: 'Perawatan kulit topikal & varian khusus',
-    skuCodes: ['K07POT7', 'K04BT'],
-  },
-];
-
-function getSkuCategoryLabel(kode: string): string {
-  const found = HERBAL_CATEGORIES.find((c) => c.id !== 'all' && c.skuCodes.includes(kode));
-  return found ? found.label : 'Lainnya';
 }
 
 export default function ProductSalesView({ metrics, unit }: ProductSalesViewProps) {
@@ -113,24 +71,29 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
     });
   }, [metrics.monthly, monthlyProdKeys, unit]);
 
-  const threeSeries: ThreeBarSeries[] = useMemo(
+  const threeSeries: Column3DSeries[] = useMemo(
     () =>
       monthlyProdKeys.map((kode) => ({
         key: kode,
         label: PRODUCT_MASTER.find((p) => p.kode === kode)?.displayName || kode,
-        color: PRODUCT_MASTER.find((p) => p.kode === kode)?.color || '#14B8A6',
+        color: PRODUCT_MASTER.find((p) => p.kode === kode)?.color || '#0F766E',
       })),
     [monthlyProdKeys]
   );
 
-  const threeData: ThreeBarDatum[] = useMemo(
+  const threeData: Column3DDatum[] = useMemo(
     () =>
       metrics.monthly.map((m) => {
         const values: Record<string, number> = {};
         for (const k of monthlyProdKeys) {
           values[k] = unit === 'karton' ? m.byProductKarton[k] || 0 : m.byProductPcs[k] || 0;
         }
-        return { label: m.bulan.slice(0, 3), fullLabel: m.bulan, values };
+        return {
+          label: m.bulan.slice(0, 3),
+          fullLabel: m.bulan,
+          values,
+          meta: [{ label: 'Outlet Order', value: fmtInt(m.outletOrder), tone: 'slate' }],
+        };
       }),
     [metrics.monthly, monthlyProdKeys, unit]
   );
@@ -169,10 +132,10 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
     <div className="space-y-6">
       <div className="report-reveal flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#14261E]">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
             Performa Produk & Salesman
           </h1>
-          <p className="text-sm text-[#64756D] mt-1">{activeCategoryDef.desc}</p>
+          <p className="text-sm text-ink-muted mt-1">{activeCategoryDef.desc}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -180,7 +143,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
           <div
             role="group"
             aria-label="Filter kategori herbal unggulan"
-            className="flex flex-wrap items-center gap-1 p-1 bg-white border border-[#E2E8E5] rounded-xl max-w-full"
+            className="flex flex-wrap items-center gap-1 p-1 bg-surface border border-hairline rounded-xl max-w-full"
           >
             {HERBAL_CATEGORIES.map((cat) => {
               const active = selectedCategory === cat.id;
@@ -190,7 +153,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
                   type="button"
                   onClick={() => setSelectedCategory(cat.id)}
                   className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active ? 'bg-[#14261E] text-white' : 'text-[#52655C] hover:text-[#14261E]'
+                    active ? 'bg-hero text-white' : 'text-ink-soft hover:text-ink'
                   }`}
                 >
                   {cat.label}
@@ -202,12 +165,12 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
             })}
           </div>
 
-          <div className="flex items-center gap-0.5 p-1 bg-white border border-[#E2E8E5] rounded-xl">
+          <div className="flex items-center gap-0.5 p-1 bg-surface border border-hairline rounded-xl">
             <button
               type="button"
               onClick={() => setChartView('3d')}
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                chartView === '3d' ? 'bg-[#0F766E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+                chartView === '3d' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'
               }`}
             >
               <Box className="w-3.5 h-3.5" /> 3D
@@ -216,7 +179,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
               type="button"
               onClick={() => setChartView('2d')}
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                chartView === '2d' ? 'bg-[#14261E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+                chartView === '2d' ? 'bg-hero text-white' : 'text-ink-muted hover:text-ink'
               }`}
             >
               <BarChart3 className="w-3.5 h-3.5" /> 2D
@@ -227,11 +190,11 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
 
       {/* Animated Category Performance KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4">
-          <p className="text-xs text-[#64756D]">
+        <div className="report-reveal report-card-3d bg-surface rounded-xl border border-hairline p-4">
+          <p className="text-xs text-ink-muted">
             Realisasi {selectedCategory === 'all' ? 'Semua' : activeCategoryDef.label}
           </p>
-          <p className="font-num text-2xl font-bold text-[#14261E] mt-1">
+          <p className="stat-val-3d font-num text-2xl font-bold text-ink mt-1">
             {categorySummary.realisasiPcs > 0 ? (
               <AnimatedNumber
                 value={unit === 'karton' ? categorySummary.realisasiKarton : categorySummary.realisasiPcs}
@@ -241,7 +204,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
               '—'
             )}
           </p>
-          <p className="text-[11px] text-[#0F766E] font-medium mt-0.5 tabular-nums">
+          <p className="text-[11px] text-accent-text font-medium mt-0.5 tabular-nums">
             {categorySummary.sharePct !== null
               ? `${fmtPct(categorySummary.sharePct, 1)} dari total penjualan`
               : 'Belum ada transaksi'}
@@ -249,11 +212,11 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
         </div>
 
         <div
-          className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4"
+          className="report-reveal report-card-3d bg-surface rounded-xl border border-hairline p-4"
           style={{ ['--reveal-delay' as string]: '60ms' }}
         >
-          <p className="text-xs text-[#64756D]">Stok Akhir Terbaru</p>
-          <p className="font-num text-2xl font-bold text-[#0F766E] mt-1">
+          <p className="text-xs text-ink-muted">Stok Akhir Terbaru</p>
+          <p className="stat-val-3d font-num text-2xl font-bold text-accent-text mt-1">
             {categorySummary.stockPcs > 0 ? (
               <AnimatedNumber
                 value={unit === 'karton' ? categorySummary.stockKarton : categorySummary.stockPcs}
@@ -263,34 +226,34 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
               '—'
             )}
           </p>
-          <p className="text-[11px] text-[#64756D] mt-0.5">
+          <p className="text-[11px] text-ink-muted mt-0.5">
             {categorySummary.activeSkuCount}/{filteredProducts.length} SKU memiliki pergerakan
           </p>
         </div>
 
         <div
-          className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4"
+          className="report-reveal report-card-3d bg-surface rounded-xl border border-hairline p-4"
           style={{ ['--reveal-delay' as string]: '120ms' }}
         >
-          <p className="text-xs text-[#64756D]">Nilai Selling-In (Netto)</p>
-          <p className="font-num text-2xl font-bold text-[#14261E] mt-1">
+          <p className="text-xs text-ink-muted">Nilai Selling-In (Netto)</p>
+          <p className="stat-val-3d font-num text-2xl font-bold text-ink mt-1">
             {categorySummary.sellingInNetto > 0 ? (
               <AnimatedNumber value={categorySummary.sellingInNetto} formatter={(v) => fmtRupiahCompact(v)} />
             ) : (
               '—'
             )}
           </p>
-          <p className="text-[11px] text-[#64756D] mt-0.5">
+          <p className="text-[11px] text-ink-muted mt-0.5">
             {selectedCategory === 'all' ? 'Gabungan 9 SKU resmi' : `Khusus seri ${activeCategoryDef.label}`}
           </p>
         </div>
 
         <div
-          className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4"
+          className="report-reveal report-card-3d bg-surface rounded-xl border border-hairline p-4"
           style={{ ['--reveal-delay' as string]: '180ms' }}
         >
-          <p className="text-xs text-[#64756D]">SKU Andalan</p>
-          <p className="font-display text-lg font-bold text-[#14261E] mt-1 truncate">
+          <p className="text-xs text-ink-muted">SKU Andalan</p>
+          <p className="stat-val-3d font-display text-lg font-bold text-ink mt-1 truncate">
             {categorySummary.topSku ? categorySummary.topSku.displayName : 'Belum tercatat'}
           </p>
           <p className="text-[11px] text-[#D97706] font-medium mt-1 tabular-nums">
@@ -311,22 +274,22 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
         >
           {hasMonthlySalesInCategory ? (
             chartView === '3d' ? (
-              <ThreeBarChart3D
+              <InteractiveColumn3D
                 data={threeData}
                 series={threeSeries}
                 mode="stacked"
                 unitLabel={suffix}
                 isDecimal={unit === 'karton'}
-                height={340}
-                title={`Menara Penjualan ${selectedCategory === 'all' ? 'Semua Produk' : activeCategoryDef.label} (${suffix})`}
-                subtitle="Visualisasi 3D bertumpuk per bulan · geser untuk memutar"
+                height={280}
+                title={`Penjualan ${selectedCategory === 'all' ? 'Semua Produk' : activeCategoryDef.label} 3D (${suffix})`}
+                subtitle="Klik menara bulan untuk melihat kontribusi & SKU terlaris"
               />
             ) : (
-              <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6 flex-1">
-                <h2 className="font-display text-lg font-bold text-[#14261E]">
+              <div className="bg-surface rounded-2xl border border-hairline p-6 flex-1">
+                <h2 className="font-display text-lg font-bold text-ink">
                   Tren Penjualan {selectedCategory === 'all' ? 'per Produk' : activeCategoryDef.label} ({suffix})
                 </h2>
-                <p className="text-xs text-[#64756D] mb-4">
+                <p className="text-xs text-ink-muted mb-4">
                   {selectedCategory === 'all'
                     ? 'Kontribusi bulanan masing-masing SKU'
                     : `Performa bulanan khusus kategori ${activeCategoryDef.label}`}
@@ -367,11 +330,11 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
-                <div className="flex flex-wrap items-center gap-4 mt-4 pt-3 border-t border-[#EFF3F1]">
+                <div className="flex flex-wrap items-center gap-4 mt-4 pt-3 border-t border-divider">
                   {monthlyProdKeys.map((kode) => {
                     const p = PRODUCT_MASTER.find((x) => x.kode === kode);
                     return (
-                      <span key={kode} className="inline-flex items-center gap-1.5 text-xs text-[#52655C]">
+                      <span key={kode} className="inline-flex items-center gap-1.5 text-xs text-ink-soft">
                         <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: p?.color || '#0F766E' }} />
                         {p?.displayName || kode}
                       </span>
@@ -381,11 +344,11 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
               </div>
             )
           ) : (
-            <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6 h-[290px] flex flex-col items-center justify-center text-center px-6">
-              <p className="text-sm font-semibold text-[#14261E]">
+            <div className="bg-surface rounded-2xl border border-hairline p-6 h-[290px] flex flex-col items-center justify-center text-center px-6">
+              <p className="text-sm font-semibold text-ink">
                 Belum ada transaksi bulanan untuk kategori {activeCategoryDef.label}
               </p>
-              <p className="text-xs text-[#64756D] mt-1 max-w-sm">
+              <p className="text-xs text-ink-muted mt-1 max-w-sm">
                 Upload file Excel transaksi PDU yang memuat varian {activeCategoryDef.label} untuk menampilkan tren penjualannya.
               </p>
             </div>
@@ -394,14 +357,14 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
 
         {/* Animated Salesman Leaderboard */}
         <div
-          className="report-reveal lg:col-span-5 bg-white rounded-2xl border border-[#E2E8E5] p-6"
+          className="report-reveal lg:col-span-5 bg-surface rounded-2xl border border-hairline p-6"
           style={{ ['--reveal-delay' as string]: '220ms' }}
         >
           <div className="flex items-center gap-2 mb-1">
-            <Award className="w-4 h-4 text-[#0F766E]" />
-            <h2 className="font-display text-lg font-bold text-[#14261E]">Peringkat Salesman</h2>
+            <Award className="w-4 h-4 text-accent-text" />
+            <h2 className="font-display text-lg font-bold text-ink">Peringkat Salesman</h2>
           </div>
-          <p className="text-xs text-[#64756D] mb-4">
+          <p className="text-xs text-ink-muted mb-4">
             {selectedCategory === 'all'
               ? 'Berdasarkan total volume & jumlah outlet aktif'
               : 'Total volume seluruh kategori & jumlah outlet aktif'}
@@ -413,15 +376,15 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
                 <div key={s.sales} className="space-y-1">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-num font-bold text-[#64756D] w-4 shrink-0">{idx + 1}.</span>
-                      <span className="font-bold text-[#14261E] truncate">{s.sales}</span>
-                      <span className="text-[10px] text-[#64756D] shrink-0">{s.outletCount} outlet</span>
+                      <span className="font-num font-bold text-ink-muted w-4 shrink-0">{idx + 1}.</span>
+                      <span className="font-bold text-ink truncate">{s.sales}</span>
+                      <span className="text-[10px] text-ink-muted shrink-0">{s.outletCount} outlet</span>
                     </div>
-                    <span className="font-num font-bold text-[#14261E] shrink-0">
+                    <span className="font-num font-bold text-ink shrink-0">
                       {unit === 'karton' ? `${fmtDec(s.totalKarton, 1)} Ktn` : fmtCompact(s.totalPcs)}
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-[#EFF3F1] overflow-hidden ml-6">
+                  <div className="h-2 rounded-full bg-surface-muted overflow-hidden ml-6">
                     <div
                       className="report-bar-grow h-full rounded-full"
                       style={{
@@ -435,7 +398,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
               ))}
             </div>
           ) : (
-            <div className="h-[220px] flex items-center justify-center text-sm text-[#64756D]">
+            <div className="h-[220px] flex items-center justify-center text-sm text-ink-muted">
               Upload file transaksi untuk melihat peringkat salesman.
             </div>
           )}
@@ -444,13 +407,13 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
 
       {/* Master SKUs Infographic Grid (NO TABLE!) */}
       <div
-        className="report-reveal bg-white rounded-2xl border border-[#E2E8E5] p-6"
+        className="report-reveal bg-surface rounded-2xl border border-hairline p-6"
         style={{ ['--reveal-delay' as string]: '260ms' }}
       >
         <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
           <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-[#0F766E]" />
-            <h2 className="font-display text-lg font-bold text-[#14261E]">
+            <Layers className="w-4 h-4 text-accent-text" />
+            <h2 className="font-display text-lg font-bold text-ink">
               {selectedCategory === 'all'
                 ? 'Master 9 Produk PT Herbacore'
                 : `Varian Kategori ${activeCategoryDef.label} (${filteredProducts.length} SKU)`}
@@ -460,13 +423,13 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
             <button
               type="button"
               onClick={() => setSelectedCategory('all')}
-              className="text-xs font-semibold text-[#0F766E] hover:text-[#14261E] transition-colors cursor-pointer"
+              className="text-xs font-semibold text-accent-text hover:text-ink transition-colors cursor-pointer"
             >
               Tampilkan semua 9 SKU
             </button>
           )}
         </div>
-        <p className="text-xs text-[#64756D] mb-5">
+        <p className="text-xs text-ink-muted mb-5">
           Acuan resmi konversi isi karton & posisi stok/penjualan gabungan
         </p>
 
@@ -477,29 +440,29 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
             return (
               <div
                 key={p.kode}
-                className="report-card-3d rounded-xl border border-[#E2E8E5] bg-[#FAFCFB] p-4 flex flex-col justify-between gap-3"
+                className="report-card-3d rounded-xl border border-hairline bg-surface-soft p-4 flex flex-col justify-between gap-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
-                      <span className="font-num text-xs font-bold text-[#64756D]">{p.kode}</span>
+                      <span className="font-num text-xs font-bold text-ink-muted">{p.kode}</span>
                       <span className="text-[10px] font-medium text-[#84958D]">
                         · {getSkuCategoryLabel(p.kode)}
                       </span>
                     </div>
-                    <h3 className="text-sm font-bold text-[#14261E] mt-1">{p.displayName}</h3>
+                    <h3 className="text-sm font-bold text-ink mt-1">{p.displayName}</h3>
                   </div>
                   <div className="text-right shrink-0">
-                    <p className="text-[10px] text-[#64756D]">Isi / Ktn</p>
-                    <p className="font-num text-sm font-bold text-[#14261E]">{p.isiKarton}</p>
+                    <p className="text-[10px] text-ink-muted">Isi / Ktn</p>
+                    <p className="font-num text-sm font-bold text-ink">{p.isiKarton}</p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 pt-3 border-t border-[#E6ECE9] text-xs">
+                <div className="grid grid-cols-3 gap-2 pt-3 border-t border-divider text-xs">
                   <div>
-                    <p className="text-[10px] text-[#64756D]">Realisasi</p>
-                    <p className="font-num font-bold text-[#14261E]">
+                    <p className="text-[10px] text-ink-muted">Realisasi</p>
+                    <p className="font-num font-bold text-ink">
                       {mix && mix.realisasiPcs > 0
                         ? unit === 'karton'
                           ? fmtDec(mix.realisasiKarton, 1)
@@ -508,8 +471,8 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
                     </p>
                   </div>
                   <div>
-                    <p className="text-[10px] text-[#64756D]">Stok Akhir</p>
-                    <p className="font-num font-bold text-[#0F766E]">
+                    <p className="text-[10px] text-ink-muted">Stok Akhir</p>
+                    <p className="font-num font-bold text-accent-text">
                       {mix && mix.stockLatestPcs > 0
                         ? unit === 'karton'
                           ? fmtDec(mix.stockLatestKarton, 1)
@@ -518,14 +481,14 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-[10px] text-[#64756D]">Selling-In</p>
-                    <p className="font-num font-bold text-[#14261E]">
+                    <p className="text-[10px] text-ink-muted">Selling-In</p>
+                    <p className="font-num font-bold text-ink">
                       {si && si.netto > 0 ? fmtRupiahCompact(si.netto).replace('Rp ', '') : '—'}
                     </p>
                   </div>
                 </div>
 
-                <p className="text-[10px] text-[#64756D]">
+                <p className="text-[10px] text-ink-muted">
                   Satuan: {p.satuan1} · {p.satuan2}
                 </p>
               </div>

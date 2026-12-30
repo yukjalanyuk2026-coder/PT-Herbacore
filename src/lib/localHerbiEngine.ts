@@ -8,6 +8,8 @@ import {
   TARGET_COVER_DAYS,
 } from './predictiveStock';
 
+export type IntelligenceLevel = 'cepat' | 'seimbang' | 'pro' | 'ultra';
+
 export interface LocalHerbiInput {
   query: string;
   datasets: Record<PduId, PduDataset>;
@@ -15,6 +17,7 @@ export interface LocalHerbiInput {
   selectedPdu: PduId | 'all';
   activeTab: NavTab;
   unit: DisplayUnit;
+  intelligenceLevel?: IntelligenceLevel;
 }
 
 const PDU_ALIASES: { id: PduId; patterns: RegExp[] }[] = [
@@ -496,7 +499,11 @@ function buildDormantAndRepeatAnalysis(input: LocalHerbiInput): string {
   const avgPcsPerOutlet = totalOut > 0 ? metrics.totalRealisasiPcs / totalOut : 0;
   if (metrics.outletDormant > 0 && avgPcsPerOutlet > 0) {
     const reactivate25 = Math.round(metrics.outletDormant * 0.25);
-    const estKtn = Math.round((reactivate25 * avgPcsPerOutlet) / 216);
+    const avgPcsPerKarton =
+      metrics.totalRealisasiKarton > 0
+        ? metrics.totalRealisasiPcs / metrics.totalRealisasiKarton
+        : 288;
+    const estKtn = Math.round((reactivate25 * avgPcsPerOutlet) / avgPcsPerKarton);
     lines.push(
       `- Potensi Reaktivasi: jika **25% dormant (${reactivate25} outlet)** aktif kembali, estimasi tambahan volume ±**${estKtn} Ktn**.`
     );
@@ -803,10 +810,79 @@ function buildUploadGuide(): string {
 }
 
 /**
+ * Trim or enrich sections based on selected intelligence depth so every mode genuinely changes output.
+ */
+function shapeByIntelligenceLevel(
+  level: IntelligenceLevel,
+  sections: string[],
+  input: LocalHerbiInput,
+  flags: {
+    wantsStock: boolean;
+    wantsScenario: boolean;
+    wantsRebalance: boolean;
+    wantsAnomaly: boolean;
+    wantsStrategy: boolean;
+  }
+): string {
+  if (level === 'cepat') {
+    const primary = sections[0] || buildExecutiveBriefing(input);
+    const lines = primary
+      .split('\n')
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim().length > 0);
+    // Keep heading + max 2 most informative lines for instant executive scan
+    const compact = lines.slice(0, 3);
+    return `${compact.join('\n')}\n\n*Mode **Cepat** · pilih **Pro/Ultra** untuk bedah lengkap & prediksi.*`;
+  }
+
+  if (level === 'seimbang') {
+    const primary = sections.slice(0, 2);
+    if (primary.length === 0) return buildExecutiveBriefing(input);
+    // Keep up to 6 lines per section for clean balanced length
+    const trimmed = primary.map((sec) => {
+      const lines = sec.split('\n').filter((l) => l.trim().length > 0);
+      return lines.slice(0, 7).join('\n');
+    });
+    return trimmed.join('\n\n');
+  }
+
+  if (level === 'pro') {
+    const enriched = [...sections];
+    if (enriched.length === 0) enriched.push(buildExecutiveBriefing(input));
+    if (!flags.wantsAnomaly && enriched.length < 3) {
+      enriched.push(buildAnomalyAudit(input));
+    }
+    if (!flags.wantsStrategy && enriched.length < 3) {
+      enriched.push(buildActionPlan(input));
+    }
+    return enriched.slice(0, 3).join('\n\n');
+  }
+
+  // 'ultra': full predictive intelligence briefing (adds 30–90d stock forecast, rebalance & action plan)
+  const ultraSections = [...sections];
+  if (ultraSections.length === 0) ultraSections.push(buildExecutiveBriefing(input));
+  if (!flags.wantsStock && !flags.wantsScenario && !flags.wantsRebalance) {
+    ultraSections.push(buildStockAnalysis(input, []));
+  }
+  if (!flags.wantsRebalance && ultraSections.length < 4) {
+    ultraSections.push(buildRebalanceReply(input));
+  }
+  if (!flags.wantsAnomaly && ultraSections.length < 4) {
+    ultraSections.push(buildAnomalyAudit(input));
+  }
+  if (!flags.wantsStrategy && ultraSections.length < 5) {
+    ultraSections.push(buildActionPlan(input));
+  }
+
+  return ultraSections.slice(0, 4).join('\n\n');
+}
+
+/**
  * Main Local Analytical Engine — runs 100% client-side with zero API keys or billing.
  */
 export function generateLocalHerbiReply(input: LocalHerbiInput): string {
   const q = input.query.toLowerCase().trim();
+  const level: IntelligenceLevel = input.intelligenceLevel || 'seimbang';
 
   // 1. Unit conversion calculator takes priority when user types qty + unit
   const calc = tryUnitCalculator(q);
@@ -814,8 +890,10 @@ export function generateLocalHerbiReply(input: LocalHerbiInput): string {
 
   // 2. Greeting / capability inquiry
   if (/^(halo|hai|hi|hello|pagi|siang|sore|malam|assalam|tes|test)\b/.test(q) && q.split(/\s+/).length <= 4) {
+    const modeLabel =
+      level === 'cepat' ? 'Cepat' : level === 'seimbang' ? 'Seimbang' : level === 'pro' ? 'Pro' : 'Ultra';
     return [
-      `Halo! Saya **Herbi** (mode analis lokal gratis — aktif tanpa API key).`,
+      `Halo! Saya **Herbi** (mode **${modeLabel}** · analis lokal gratis tanpa API key).`,
       `- Pantauan aktif: **${input.metrics.periodLabel}** · Realisasi ${fmtQtyBoth(input.metrics.totalRealisasiPcs, input.metrics.totalRealisasiKarton)} · Stok Akhir **${fmtDec(input.metrics.totalStockNovKarton, 1)} Ktn**.`,
       `- Coba tanya: **"prediksi stok 30-90 hari & ROP"**, **"simulasi stok jika naik 25%"**, **"realokasi stok antar PDU"**, **"kota wajib digarap"**, atau **"5 slop nitasan berapa pcs"**.`,
     ].join('\n');
@@ -855,12 +933,13 @@ export function generateLocalHerbiReply(input: LocalHerbiInput): string {
   if (wantsUpload) sections.push(buildUploadGuide());
   if (wantsExec && sections.length === 0) sections.push(buildExecutiveBriefing(input));
 
-  if (sections.length === 0) {
-    return [
-      buildExecutiveBriefing(input),
-      `\n*Saya juga bisa memprediksi lebih dalam: coba ketik **"prediksi stok 30-90 hari"**, **"simulasi naik 25%"**, **"realokasi stok"**, nama **PDU/kota/produk**, atau hitung konversi (mis. \`10 slop nitasan berapa pcs\`).*`,
-    ].join('\n');
-  }
+  if (wantsUpload && sections.length === 1) return sections[0];
 
-  return sections.slice(0, 3).join('\n\n');
+  return shapeByIntelligenceLevel(level, sections, input, {
+    wantsStock,
+    wantsScenario,
+    wantsRebalance,
+    wantsAnomaly,
+    wantsStrategy,
+  });
 }
