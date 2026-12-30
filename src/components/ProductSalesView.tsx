@@ -8,7 +8,7 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts';
-import { Award, Layers, Box, BarChart3 } from 'lucide-react';
+import { Award, Layers, Box, BarChart3, Search, X, LayoutGrid, FolderKanban } from 'lucide-react';
 import { CombinedViewMetrics } from '../lib/analytics';
 import { DisplayUnit } from '../types/data';
 import {
@@ -28,21 +28,50 @@ interface ProductSalesViewProps {
 
 export default function ProductSalesView({ metrics, unit }: ProductSalesViewProps) {
   const [selectedCategory, setSelectedCategory] = useState<HerbalCategoryId>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [groupByCategory, setGroupByCategory] = useState(true);
   const [chartView, setChartView] = useState<'3d' | '2d'>('3d');
   const suffix = unitSuffix(unit);
 
   const activeCategoryDef =
     HERBAL_CATEGORIES.find((c) => c.id === selectedCategory) || HERBAL_CATEGORIES[0];
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
   const filteredProducts = useMemo(() => {
     const allowed = new Set(activeCategoryDef.skuCodes);
-    return PRODUCT_MASTER.filter((p) => allowed.has(p.kode));
-  }, [activeCategoryDef]);
+    return PRODUCT_MASTER.filter((p) => {
+      if (!allowed.has(p.kode)) return false;
+      if (!normalizedQuery) return true;
+      const haystack = [
+        p.kode,
+        p.shortCode,
+        p.nama,
+        p.displayName,
+        p.satuan1,
+        p.satuan2,
+        getSkuCategoryLabel(p.kode),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(normalizedQuery);
+    });
+  }, [activeCategoryDef, normalizedQuery]);
 
   const filteredSkuSet = useMemo(
     () => new Set(filteredProducts.map((p) => p.kode)),
     [filteredProducts]
   );
+
+  const groupedProductSections = useMemo(() => {
+    const categories = HERBAL_CATEGORIES.filter((c) => c.id !== 'all');
+    return categories
+      .map((cat) => {
+        const items = filteredProducts.filter((p) => cat.skuCodes.includes(p.kode));
+        return { category: cat, items };
+      })
+      .filter((sec) => sec.items.length > 0);
+  }, [filteredProducts]);
 
   const siByProd = useMemo(() => {
     const map = new Map<string, { karton: number; netto: number }>();
@@ -183,6 +212,68 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
               }`}
             >
               <BarChart3 className="w-3.5 h-3.5" /> 2D
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Live Search & Grouping Toolbar */}
+      <div className="report-reveal flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface rounded-2xl border border-hairline p-3 sm:px-4">
+        <div className="relative flex-1 max-w-lg">
+          <Search
+            aria-hidden="true"
+            className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari nama produk, kode SKU, kategori, atau satuan (mis. Kapsida, K05BT, Salep, PACK)..."
+            aria-label="Cari produk herbal"
+            className="w-full h-10 pl-10 pr-9 rounded-xl bg-canvas border border-hairline text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-accent-text transition-colors"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Hapus pencarian"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-ink-muted hover:text-ink cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3">
+          <span className="text-xs text-ink-muted font-num">
+            Menampilkan <strong className="text-ink">{filteredProducts.length}</strong>/{PRODUCT_MASTER.length} SKU
+          </span>
+          <div className="flex items-center gap-0.5 p-1 bg-canvas rounded-xl">
+            <button
+              type="button"
+              onClick={() => setGroupByCategory(true)}
+              aria-pressed={groupByCategory}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                groupByCategory
+                  ? 'bg-accent text-on-accent shadow-xs'
+                  : 'text-ink-soft hover:text-ink'
+              }`}
+            >
+              <FolderKanban className="w-3.5 h-3.5" />
+              Per Kategori
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupByCategory(false)}
+              aria-pressed={!groupByCategory}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                !groupByCategory
+                  ? 'bg-hero text-white shadow-xs'
+                  : 'text-ink-soft hover:text-ink'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              Semua Grid
             </button>
           </div>
         </div>
@@ -419,82 +510,235 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
                 : `Varian Kategori ${activeCategoryDef.label} (${filteredProducts.length} SKU)`}
             </h2>
           </div>
-          {selectedCategory !== 'all' && (
+          {(selectedCategory !== 'all' || normalizedQuery) && (
             <button
               type="button"
-              onClick={() => setSelectedCategory('all')}
+              onClick={() => {
+                setSelectedCategory('all');
+                setSearchQuery('');
+              }}
               className="text-xs font-semibold text-accent-text hover:text-ink transition-colors cursor-pointer"
             >
-              Tampilkan semua 9 SKU
+              Reset filter & tampilkan 9 SKU
             </button>
           )}
         </div>
         <p className="text-xs text-ink-muted mb-5">
           Acuan resmi konversi isi karton & posisi stok/penjualan gabungan
+          {groupByCategory && selectedCategory === 'all' ? ' · dikelompokkan berdasarkan kategori herbal' : ''}
         </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredProducts.map((p) => {
-            const mix = metrics.productMix.find((m) => m.kode === p.kode);
-            const si = siByProd.get(p.kode);
-            return (
-              <div
-                key={p.kode}
-                className="report-card-3d rounded-xl border border-hairline bg-surface-soft p-4 flex flex-col justify-between gap-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
-                      <span className="font-num text-xs font-bold text-ink-muted">{p.kode}</span>
-                      <span className="text-[10px] font-medium text-[#84958D]">
-                        · {getSkuCategoryLabel(p.kode)}
-                      </span>
+        {filteredProducts.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-hairline bg-surface-soft py-10 px-4 text-center space-y-2">
+            <p className="text-sm font-semibold text-ink">
+              Tidak ada produk yang cocok dengan pencarian &ldquo;{searchQuery}&rdquo;
+            </p>
+            <p className="text-xs text-ink-muted">
+              Coba kata kunci lain seperti Kapsida, Nitasan, Ambesir, Salep, atau kode SKU (mis. K05BT).
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedCategory('all');
+              }}
+              className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-accent text-on-accent text-xs font-semibold cursor-pointer"
+            >
+              Reset Pencarian
+            </button>
+          </div>
+        ) : groupByCategory && selectedCategory === 'all' ? (
+          <div className="space-y-6">
+            {groupedProductSections.map(({ category, items }) => {
+              const catMix = metrics.productMix.filter((m) =>
+                items.some((p) => p.kode === m.kode)
+              );
+              const catRealPcs = catMix.reduce((a, b) => a + b.realisasiPcs, 0);
+              const catRealKtn = catMix.reduce((a, b) => a + b.realisasiKarton, 0);
+              const catStockPcs = catMix.reduce((a, b) => a + b.stockLatestPcs, 0);
+              const catStockKtn = catMix.reduce((a, b) => a + b.stockLatestKarton, 0);
+              const catSiNetto = items.reduce(
+                (sum, p) => sum + (siByProd.get(p.kode)?.netto || 0),
+                0
+              );
+              return (
+                <div key={category.id} className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-divider">
+                    <div>
+                      <h3 className="font-display text-sm sm:text-base font-bold text-ink flex items-center gap-2">
+                        <span>{category.label}</span>
+                        <span className="font-num text-[11px] font-semibold text-accent-text">
+                          {items.length} SKU
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-ink-muted">{category.desc}</p>
                     </div>
-                    <h3 className="text-sm font-bold text-ink mt-1">{p.displayName}</h3>
+                    <div className="flex flex-wrap items-center gap-4 text-[11px] font-num">
+                      <span className="text-ink-muted">
+                        Realisasi:{' '}
+                        <strong className="text-ink">
+                          {catRealPcs > 0
+                            ? unit === 'karton'
+                              ? `${fmtDec(catRealKtn, 1)} Ktn`
+                              : `${fmtCompact(catRealPcs)} PCS`
+                            : '—'}
+                        </strong>
+                      </span>
+                      <span className="text-ink-muted">
+                        Stok:{' '}
+                        <strong className="text-accent-text">
+                          {catStockPcs > 0
+                            ? unit === 'karton'
+                              ? `${fmtDec(catStockKtn, 1)} Ktn`
+                              : `${fmtCompact(catStockPcs)} PCS`
+                            : '—'}
+                        </strong>
+                      </span>
+                      {catSiNetto > 0 && (
+                        <span className="text-ink-muted">
+                          SI: <strong className="text-ink">{fmtRupiahCompact(catSiNetto)}</strong>
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-[10px] text-ink-muted">Isi / Ktn</p>
-                    <p className="font-num text-sm font-bold text-ink">{p.isiKarton}</p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {items.map((p) => {
+                      const mix = metrics.productMix.find((m) => m.kode === p.kode);
+                      const si = siByProd.get(p.kode);
+                      return (
+                        <div
+                          key={p.kode}
+                          className="report-card-3d rounded-xl border border-hairline bg-surface-soft p-4 flex flex-col justify-between gap-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: p.color }}
+                                />
+                                <span className="font-num text-xs font-bold text-ink-muted">
+                                  {p.kode}
+                                </span>
+                                <span className="text-[10px] font-medium text-[#84958D]">
+                                  · {p.shortCode}
+                                </span>
+                              </div>
+                              <h4 className="text-sm font-bold text-ink mt-1">{p.displayName}</h4>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="text-[10px] text-ink-muted">Isi / Ktn</p>
+                              <p className="font-num text-sm font-bold text-ink">{p.isiKarton}</p>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 pt-3 border-t border-divider text-xs">
+                            <div>
+                              <p className="text-[10px] text-ink-muted">Realisasi</p>
+                              <p className="font-num font-bold text-ink">
+                                {mix && mix.realisasiPcs > 0
+                                  ? unit === 'karton'
+                                    ? fmtDec(mix.realisasiKarton, 1)
+                                    : fmtCompact(mix.realisasiPcs)
+                                  : '—'}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] text-ink-muted">Stok Akhir</p>
+                              <p className="font-num font-bold text-accent-text">
+                                {mix && mix.stockLatestPcs > 0
+                                  ? unit === 'karton'
+                                    ? fmtDec(mix.stockLatestKarton, 1)
+                                    : fmtCompact(mix.stockLatestPcs)
+                                  : '—'}
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <p className="text-[10px] text-ink-muted">Selling-In</p>
+                              <p className="font-num font-bold text-ink">
+                                {si && si.netto > 0
+                                  ? fmtRupiahCompact(si.netto).replace('Rp ', '')
+                                  : '—'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <p className="text-[10px] text-ink-muted">
+                            Satuan: {p.satuan1} · {p.satuan2}
+                          </p>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredProducts.map((p) => {
+              const mix = metrics.productMix.find((m) => m.kode === p.kode);
+              const si = siByProd.get(p.kode);
+              return (
+                <div
+                  key={p.kode}
+                  className="report-card-3d rounded-xl border border-hairline bg-surface-soft p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
+                        <span className="font-num text-xs font-bold text-ink-muted">{p.kode}</span>
+                        <span className="text-[10px] font-medium text-[#84958D]">
+                          · {getSkuCategoryLabel(p.kode)}
+                        </span>
+                      </div>
+                      <h3 className="text-sm font-bold text-ink mt-1">{p.displayName}</h3>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-[10px] text-ink-muted">Isi / Ktn</p>
+                      <p className="font-num text-sm font-bold text-ink">{p.isiKarton}</p>
+                    </div>
+                  </div>
 
-                <div className="grid grid-cols-3 gap-2 pt-3 border-t border-divider text-xs">
-                  <div>
-                    <p className="text-[10px] text-ink-muted">Realisasi</p>
-                    <p className="font-num font-bold text-ink">
-                      {mix && mix.realisasiPcs > 0
-                        ? unit === 'karton'
-                          ? fmtDec(mix.realisasiKarton, 1)
-                          : fmtCompact(mix.realisasiPcs)
-                        : '—'}
-                    </p>
+                  <div className="grid grid-cols-3 gap-2 pt-3 border-t border-divider text-xs">
+                    <div>
+                      <p className="text-[10px] text-ink-muted">Realisasi</p>
+                      <p className="font-num font-bold text-ink">
+                        {mix && mix.realisasiPcs > 0
+                          ? unit === 'karton'
+                            ? fmtDec(mix.realisasiKarton, 1)
+                            : fmtCompact(mix.realisasiPcs)
+                          : '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-ink-muted">Stok Akhir</p>
+                      <p className="font-num font-bold text-accent-text">
+                        {mix && mix.stockLatestPcs > 0
+                          ? unit === 'karton'
+                            ? fmtDec(mix.stockLatestKarton, 1)
+                            : fmtCompact(mix.stockLatestPcs)
+                          : '—'}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[10px] text-ink-muted">Selling-In</p>
+                      <p className="font-num font-bold text-ink">
+                        {si && si.netto > 0 ? fmtRupiahCompact(si.netto).replace('Rp ', '') : '—'}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-[10px] text-ink-muted">Stok Akhir</p>
-                    <p className="font-num font-bold text-accent-text">
-                      {mix && mix.stockLatestPcs > 0
-                        ? unit === 'karton'
-                          ? fmtDec(mix.stockLatestKarton, 1)
-                          : fmtCompact(mix.stockLatestPcs)
-                        : '—'}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[10px] text-ink-muted">Selling-In</p>
-                    <p className="font-num font-bold text-ink">
-                      {si && si.netto > 0 ? fmtRupiahCompact(si.netto).replace('Rp ', '') : '—'}
-                    </p>
-                  </div>
+
+                  <p className="text-[10px] text-ink-muted">
+                    Satuan: {p.satuan1} · {p.satuan2}
+                  </p>
                 </div>
-
-                <p className="text-[10px] text-ink-muted">
-                  Satuan: {p.satuan1} · {p.satuan2}
-                </p>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

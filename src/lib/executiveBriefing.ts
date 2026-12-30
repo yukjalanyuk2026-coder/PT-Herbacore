@@ -8,6 +8,7 @@ import {
   classifyDormantOutlet,
   loadDormantPolicy,
 } from './dormantPolicy';
+import { computeTargetProgress, loadMonthlyTargets } from './targets';
 
 export type BriefingDepth = 'ringkas' | 'lengkap';
 export type BriefingTone = 'positif' | 'waspada' | 'kritis' | 'info';
@@ -37,6 +38,7 @@ export interface ExecutiveBriefing {
   points: BriefingPoint[];
   recommendations: { order: string; text: string; targetTab?: NavTab }[];
   missingSalesPdus: string[];
+  targetSummaryLine?: string;
   plainText: string;
 }
 
@@ -406,6 +408,20 @@ export function buildExecutiveBriefing(
     ...recommendations.map((r) => `${r.order}. ${r.text}`),
   ].join('\n');
 
+  const targetProgress = computeTargetProgress(
+    datasets,
+    loadMonthlyTargets(),
+    'selling-in',
+    selectedPdu,
+    metrics.selectedYear,
+    metrics.selectedMonth
+  );
+  const hitCount = targetProgress.pduRows.filter((r) => r.status === 'tercapai').length;
+  const targetSummaryLine =
+    targetProgress.overallAchievementPct !== null
+      ? `Pencapaian target bulanan (**Pengambilan SI**): **${fmtPct(targetProgress.overallAchievementPct, 1)}** (${fmtDec(targetProgress.totalActualKtn, 1)} / ${fmtDec(targetProgress.totalActiveTargetKtn, 0)} Ktn · ${hitCount}/${targetProgress.pdusWithBasisData} PDU mencapai ≥100%).`
+      : undefined;
+
   return {
     scopeLabel,
     periodLabel: metrics.periodLabel,
@@ -418,6 +434,7 @@ export function buildExecutiveBriefing(
     points,
     recommendations,
     missingSalesPdus,
+    targetSummaryLine,
     plainText,
   };
 }
@@ -444,6 +461,9 @@ export function formatExecutiveBriefingMarkdown(briefing: ExecutiveBriefing): st
 
   if (briefing.leadParagraphExtra) {
     lines.push(briefing.leadParagraphExtra);
+  }
+  if (briefing.targetSummaryLine) {
+    lines.push(briefing.targetSummaryLine);
   }
 
   lines.push('', '### 4 Poin Utama');

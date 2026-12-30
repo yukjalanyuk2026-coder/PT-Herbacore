@@ -3,6 +3,8 @@ import {
   ResponsiveContainer,
   BarChart,
   Bar,
+  Cell,
+  ReferenceLine,
   XAxis,
   YAxis,
   Tooltip,
@@ -77,6 +79,12 @@ export default function TargetAchievementPanel({
     setDraftTargets(targets);
   }, [targets]);
 
+  useEffect(() => {
+    const syncTargets = () => setTargets(loadMonthlyTargets());
+    window.addEventListener('herbacore:targets-updated', syncTargets);
+    return () => window.removeEventListener('herbacore:targets-updated', syncTargets);
+  }, []);
+
   const summary = useMemo(
     () =>
       computeTargetProgress(
@@ -127,6 +135,7 @@ export default function TargetAchievementPanel({
     }
     setTargets(cleaned);
     saveMonthlyTargets(cleaned);
+    window.dispatchEvent(new Event('herbacore:targets-updated'));
     setEditing(false);
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 2000);
@@ -136,6 +145,7 @@ export default function TargetAchievementPanel({
     setDraftTargets({ ...DEFAULT_MONTHLY_TARGETS_KTN });
     setTargets({ ...DEFAULT_MONTHLY_TARGETS_KTN });
     saveMonthlyTargets({ ...DEFAULT_MONTHLY_TARGETS_KTN });
+    window.dispatchEvent(new Event('herbacore:targets-updated'));
     setEditing(false);
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 2000);
@@ -324,27 +334,71 @@ export default function TargetAchievementPanel({
           </p>
         </div>
 
-        <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
-          <p className="text-[11px] text-ink-muted">% Pencapaian</p>
-          <p className={`stat-val-3d font-num text-xl sm:text-2xl font-bold mt-1 ${overallColor}`}>
-            {summary.overallAchievementPct !== null ? (
-              <AnimatedNumber
-                value={summary.overallAchievementPct}
-                formatter={(v) => fmtPct(v, 1)}
+        <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] text-ink-muted">% Pencapaian (Achievement)</p>
+            <p className={`stat-val-3d font-num text-xl sm:text-2xl font-bold mt-1 ${overallColor}`}>
+              {summary.overallAchievementPct !== null ? (
+                <AnimatedNumber
+                  value={summary.overallAchievementPct}
+                  formatter={(v) => fmtPct(v, 1)}
+                />
+              ) : (
+                '—'
+              )}
+            </p>
+            <p className="text-[11px] text-ink-muted mt-0.5 truncate">
+              {summary.overallAchievementPct === null
+                ? 'Upload Excel untuk hitung capaian'
+                : summary.overallAchievementPct >= 100
+                ? 'Target periode sudah terlampaui'
+                : summary.overallAchievementPct >= 75
+                ? 'Mendekati target periode'
+                : 'Perlu akselerasi pengambilan'}
+            </p>
+          </div>
+          {/* Compact semi-circular SVG achievement gauge */}
+          <div className="shrink-0 w-[84px] h-[52px] flex items-end justify-center" aria-hidden="true">
+            <svg viewBox="0 0 100 58" className="w-full h-full overflow-visible">
+              <path
+                d="M 10 50 A 40 40 0 0 1 90 50"
+                fill="none"
+                stroke="var(--theme-surface-muted)"
+                strokeWidth="10"
+                strokeLinecap="round"
               />
-            ) : (
-              '—'
-            )}
-          </p>
-          <p className="text-[11px] text-ink-muted mt-0.5">
-            {summary.overallAchievementPct === null
-              ? 'Upload Excel untuk hitung capaian'
-              : summary.overallAchievementPct >= 100
-              ? 'Target periode sudah terlampaui'
-              : summary.overallAchievementPct >= 75
-              ? 'Mendekati target periode'
-              : 'Perlu akselerasi pengambilan'}
-          </p>
+              {summary.overallAchievementPct !== null && (
+                <path
+                  d="M 10 50 A 40 40 0 0 1 90 50"
+                  fill="none"
+                  stroke={
+                    summary.overallAchievementPct >= 100
+                      ? '#16A34A'
+                      : summary.overallAchievementPct >= 75
+                      ? '#D97706'
+                      : '#DC2626'
+                  }
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  pathLength={100}
+                  strokeDasharray={100}
+                  strokeDashoffset={Math.max(0, 100 - Math.min(100, summary.overallAchievementPct))}
+                  style={{ transition: 'stroke-dashoffset 0.85s cubic-bezier(0.16, 1, 0.3, 1), stroke 0.3s ease' }}
+                />
+              )}
+              <text
+                x="50"
+                y="49"
+                textAnchor="middle"
+                fill="var(--theme-ink-muted)"
+                fontSize="11"
+                fontWeight="700"
+                className="font-num"
+              >
+                {summary.overallAchievementPct !== null ? '100%' : '—'}
+              </text>
+            </svg>
+          </div>
         </div>
       </div>
 
@@ -424,6 +478,108 @@ export default function TargetAchievementPanel({
           );
         })}
       </div>
+
+      {/* Monthly Achievement Rate (%) Visual Strip (shown in BOTH Executive Summary & Distributor) */}
+      {summary.monthlySeries.length > 0 && (
+        <div className="mt-5 pt-5 border-t border-divider space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-sm sm:text-base font-bold text-ink">
+                Grafik Achievement Rate Bulanan (%)
+              </h3>
+              <p className="text-[11px] text-ink-muted">
+                Garis putus-putus menandai target penuh <strong className="text-ink-soft">100%</strong> ({basis === 'selling-in' ? 'Pengambilan SI' : 'Penjualan Keluar'})
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink-soft">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm bg-[#16A34A]" /> ≥100% Tercapai
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm bg-[#D97706]" /> 75–99% Hampir
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm bg-[#DC2626]" /> &lt;75% Kurang
+              </span>
+            </div>
+          </div>
+
+          <div className={compact ? 'h-[195px] w-full' : 'h-[220px] w-full'}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={summary.monthlySeries.map((pt) => ({
+                  ...pt,
+                  pctValue: pt.achievementPct ?? 0,
+                }))}
+                margin={{ top: 10, right: 12, left: -12, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--theme-divider)" vertical={false} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fontSize: 11.5, fill: 'var(--theme-ink-soft)', fontWeight: 500 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fontSize: 11, fill: 'var(--theme-ink-muted)' }}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v) => `${v}%`}
+                  domain={[0, (dataMax: number) => Math.max(120, Math.ceil(dataMax / 20) * 20)]}
+                />
+                <ReferenceLine
+                  y={100}
+                  stroke="#0F766E"
+                  strokeDasharray="5 4"
+                  strokeWidth={1.5}
+                  label={{
+                    value: 'Target 100%',
+                    position: 'insideTopRight',
+                    fill: '#0F766E',
+                    fontSize: 10,
+                    fontWeight: 700,
+                  }}
+                />
+                <Tooltip
+                  formatter={(value: unknown, _name: unknown, props: { payload?: { actualKtn?: number; targetKtn?: number; gapKtn?: number } }) => {
+                    const p = props?.payload;
+                    const extra =
+                      p && p.actualKtn !== undefined && p.targetKtn !== undefined
+                        ? ` (${fmtDec(p.actualKtn, 1)} / ${fmtDec(p.targetKtn, 0)} Ktn · ${(p.gapKtn ?? 0) >= 0 ? '+' : ''}${fmtDec(p.gapKtn ?? 0, 1)})`
+                        : '';
+                    return [`${fmtPct(Number(value), 1)}${extra}`, 'Achievement Rate'];
+                  }}
+                  contentStyle={{
+                    backgroundColor: '#14261E',
+                    border: 'none',
+                    borderRadius: '10px',
+                    color: '#FFFFFF',
+                    fontSize: '12px',
+                  }}
+                  itemStyle={{ color: '#E2F5EF' }}
+                  labelStyle={{ color: '#94A89E', marginBottom: '2px' }}
+                />
+                <Bar dataKey="pctValue" radius={[6, 6, 0, 0]} maxBarSize={38} animationDuration={760}>
+                  {summary.monthlySeries.map((pt) => {
+                    const pct = pt.achievementPct ?? 0;
+                    const isSelected = selectedMonth === pt.bulanNo;
+                    const fill =
+                      pct >= 100 ? '#16A34A' : pct >= 75 ? '#D97706' : '#DC2626';
+                    return (
+                      <Cell
+                        key={pt.key}
+                        fill={fill}
+                        stroke={isSelected ? '#14261E' : 'none'}
+                        strokeWidth={isSelected ? 2 : 0}
+                      />
+                    );
+                  })}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
 
       {/* Interactive Monthly Target vs Actual Chart (full mode) */}
       {!compact && summary.monthlySeries.length > 0 && (

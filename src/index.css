@@ -576,30 +576,30 @@
 @keyframes bumper-eclipse-drop {
   0% {
     opacity: 0;
-    transform: translate(-50%, -18%) scale(0.88);
+    transform: translateY(-16%) scale(0.9);
   }
   55% {
     opacity: 1;
-    transform: translate(-50%, 1%) scale(1.015);
+    transform: translateY(1%) scale(1.015);
   }
   100% {
     opacity: 1;
-    transform: translate(-50%, 0%) scale(1);
+    transform: translateY(0%) scale(1);
   }
 }
 
 @keyframes bumper-flare-sweep {
   0% {
-    transform: translate(-180%, 50%) scaleX(0.7);
-    opacity: 0.25;
+    transform: translateX(-110%) scaleX(0.75);
+    opacity: 0.3;
   }
   50% {
-    transform: translate(-50%, 50%) scaleX(1.18);
+    transform: translateX(0%) scaleX(1.18);
     opacity: 1;
   }
   100% {
-    transform: translate(85%, 50%) scaleX(0.75);
-    opacity: 0.35;
+    transform: translateX(110%) scaleX(0.75);
+    opacity: 0.3;
   }
 }
 
