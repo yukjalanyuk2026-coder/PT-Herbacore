@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, ClipboardCheck, Download, Palette, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { Calendar, CheckCircle2, ClipboardCheck, Download, Palette, Play, TrendingDown, TrendingUp, X } from 'lucide-react';
 import {
   BackupEnvelope,
   DisplayUnit,
@@ -32,6 +32,7 @@ import OutletView from './components/OutletView';
 import ProductSalesView from './components/ProductSalesView';
 import UploadModal from './components/UploadModal';
 import PostUploadAuditModal from './components/PostUploadAuditModal';
+import IntroBumper from './components/IntroBumper';
 import {
   StockAdjustmentEntry,
   computeStockReconciliation,
@@ -65,6 +66,7 @@ export default function App() {
     loadStockAdjustments()
   );
   const [toast, setToast] = useState<string | null>(null);
+  const [showIntro, setShowIntro] = useState(true);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themePrefs, setThemePrefs] = useState<ThemePreferences>(() => loadThemePreferences());
 
@@ -331,6 +333,17 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setShowIntro(true)}
+              title="Putar ulang video bumper intro PT Herbacore"
+              aria-label="Putar ulang intro"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface border border-hairline text-xs font-semibold text-ink hover:border-accent-text hover:text-accent-text transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5 text-accent-text" />
+              <span className="hidden sm:inline">Intro</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setThemeOpen((prev) => !prev)}
               aria-expanded={themeOpen}
               aria-label="Ubah tema dan warna tampilan"
@@ -537,6 +550,15 @@ export default function App() {
           setActiveTab('stok');
         }}
       />
+
+      {/* Cinematic Opening Bumper (PT Herbacore) */}
+      {showIntro && (
+        <IntroBumper
+          onFinish={() => setShowIntro(false)}
+          pduCount={PDU_PROFILES.length}
+          skuCount={9}
+        />
+      )}
 
       {/* Draggable Floating AI Assistant (Herbi) */}
       <FloatingAssistant

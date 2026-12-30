@@ -193,6 +193,49 @@ export default function StockReconciliationPanel({
   const filteredCarryOver = report.carryOverRows.filter(
     (r) => statusFilter === 'all' || r.status === statusFilter
   );
+  const filteredFlow = report.flowChecks.filter((f) => {
+    if (statusFilter === 'all') return true;
+    const isMatch = Math.abs(f.selisihPcs) < 1;
+    return statusFilter === 'cocok' ? isMatch : !isMatch;
+  });
+
+  const flowMismatchCount = report.flowChecks.filter((f) => Math.abs(f.selisihPcs) >= 1).length;
+  const totalAllMismatches = report.mismatchCount + report.carryOverMismatchCount;
+
+  const activeTabCounts =
+    auditTab === 'movement'
+      ? {
+          all: report.movementRows.length,
+          selisih: report.mismatchCount,
+          cocok: report.matchedCount,
+        }
+      : auditTab === 'carryover'
+      ? {
+          all: report.carryOverRows.length,
+          selisih: report.carryOverMismatchCount,
+          cocok: report.carryOverRows.length - report.carryOverMismatchCount,
+        }
+      : {
+          all: report.flowChecks.length,
+          selisih: flowMismatchCount,
+          cocok: report.flowChecks.length - flowMismatchCount,
+        };
+
+  const handleToggleOnlyMismatch = () => {
+    if (statusFilter === 'selisih') {
+      setStatusFilter('all');
+      return;
+    }
+    setStatusFilter('selisih');
+    // Automatically jump to the first tab that actually has mismatches
+    if (auditTab === 'movement' && report.mismatchCount === 0) {
+      if (report.carryOverMismatchCount > 0) setAuditTab('carryover');
+      else if (flowMismatchCount > 0) setAuditTab('flow');
+    } else if (auditTab === 'carryover' && report.carryOverMismatchCount === 0) {
+      if (report.mismatchCount > 0) setAuditTab('movement');
+      else if (flowMismatchCount > 0) setAuditTab('flow');
+    }
+  };
 
   const totalLossPcs = report.totalRusakPcs + report.totalEdPcs;
 
@@ -215,14 +258,43 @@ export default function StockReconciliationPanel({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setFormOpen((prev) => !prev)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-on-accent text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shrink-0"
-        >
-          {formOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-          Catat Retur / Rusak / ED
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleOnlyMismatch}
+            aria-pressed={statusFilter === 'selisih'}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              statusFilter === 'selisih'
+                ? 'bg-[#D97706] text-white border-[#D97706] shadow-xs'
+                : totalAllMismatches > 0
+                ? 'bg-[#FFFBEB] text-[#B45309] border-[#FCD34D] hover:bg-[#FEF3C7] dark:bg-[#78350F]/30 dark:text-[#FBBF24] dark:border-[#B45309]'
+                : 'bg-surface-soft text-ink-soft border-hairline hover:border-accent-border'
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>Hanya Selisih</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-md text-[10px] font-num font-bold leading-none ${
+                statusFilter === 'selisih'
+                  ? 'bg-white/25 text-white'
+                  : totalAllMismatches > 0
+                  ? 'bg-[#FDE68A] text-[#92400E] dark:bg-[#B45309]/50 dark:text-[#FEF3C7]'
+                  : 'bg-canvas text-ink-muted'
+              }`}
+            >
+              {totalAllMismatches}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFormOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-on-accent text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+          >
+            {formOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            Catat Retur / Rusak / ED
+          </button>
+        </div>
       </div>
 
       {/* Inline Manual Retur / Rusak / ED / Opname Logger */}
@@ -364,15 +436,26 @@ export default function StockReconciliationPanel({
           <p className="text-[11px] text-ink-muted mt-0.5">Selisih 0 PCS</p>
         </div>
 
-        <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
-          <p className="text-[11px] text-[#D97706] dark:text-[#FBBF24] font-medium">Ada Selisih</p>
+        <button
+          type="button"
+          onClick={handleToggleOnlyMismatch}
+          title="Klik untuk memfilter hanya produk yang selisih"
+          className={`report-card-3d text-left rounded-xl bg-surface-soft border px-4 py-3 cursor-pointer transition-colors ${
+            statusFilter === 'selisih'
+              ? 'border-[#D97706] ring-1 ring-[#D97706]'
+              : 'border-hairline hover:border-[#FCD34D]'
+          }`}
+        >
+          <p className="text-[11px] text-[#D97706] dark:text-[#FBBF24] font-medium">
+            Ada Selisih {statusFilter === 'selisih' ? '· Filter Aktif' : ''}
+          </p>
           <p className="stat-val-3d font-num text-xl sm:text-2xl font-bold text-[#D97706] dark:text-[#FBBF24] mt-1">
-            <AnimatedNumber value={report.mismatchCount + report.carryOverMismatchCount} />
+            <AnimatedNumber value={totalAllMismatches} />
           </p>
           <p className="text-[11px] text-ink-muted mt-0.5">
             {report.mismatchCount} mutasi · {report.carryOverMismatchCount} sambungan bln
           </p>
-        </div>
+        </button>
 
         <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
           <p className="text-[11px] text-ink-muted">Retur / Rusak / ED</p>
@@ -411,24 +494,30 @@ export default function StockReconciliationPanel({
           ))}
         </div>
 
-        {auditTab !== 'flow' && (
-          <div className="flex items-center gap-1 p-1 bg-canvas rounded-lg">
-            {(['all', 'selisih', 'cocok'] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setStatusFilter(st)}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                  statusFilter === st
-                    ? 'bg-accent text-on-accent shadow-xs'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                {st === 'all' ? 'Semua' : st === 'selisih' ? 'Selisih Saja' : 'Cocok'}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="flex items-center gap-1 p-1 bg-canvas rounded-lg">
+          {(
+            [
+              { id: 'all', label: `Semua (${activeTabCounts.all})` },
+              { id: 'selisih', label: `Selisih (${activeTabCounts.selisih})` },
+              { id: 'cocok', label: `Cocok (${activeTabCounts.cocok})` },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setStatusFilter(opt.id)}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold font-num transition-colors cursor-pointer whitespace-nowrap ${
+                statusFilter === opt.id
+                  ? opt.id === 'selisih'
+                    ? 'bg-[#D97706] text-white shadow-xs'
+                    : 'bg-accent text-on-accent shadow-xs'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Content Area (Zero Tables — Clean Audit Cards) */}
@@ -436,7 +525,14 @@ export default function StockReconciliationPanel({
         {auditTab === 'movement' &&
           (filteredMovement.length === 0 ? (
             <div className="rounded-xl border border-dashed border-hairline bg-surface-soft py-8 px-4 text-center text-xs text-ink-muted">
-              Belum ada baris pergerakan stok (dengan kolom Stok Awal, Masuk, Keluar) pada filter ini.
+              {statusFilter === 'selisih' ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#16A34A] dark:text-[#4ADE80]">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Tidak ada produk selisih pada tab ini — seluruh pergerakan cocok 100%.
+                </span>
+              ) : (
+                'Belum ada baris pergerakan stok (dengan kolom Stok Awal, Masuk, Keluar) pada filter ini.'
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -558,7 +654,14 @@ export default function StockReconciliationPanel({
         {auditTab === 'carryover' &&
           (filteredCarryOver.length === 0 ? (
             <div className="rounded-xl border border-dashed border-hairline bg-surface-soft py-8 px-4 text-center text-xs text-ink-muted">
-              Tidak ada data sambungan antar bulan (akhir bulan lalu vs awal bulan ini) pada filter ini.
+              {statusFilter === 'selisih' ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#16A34A] dark:text-[#4ADE80]">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Tidak ada selisih sambungan bulan — seluruh stok awal & akhir menyambung rapi.
+                </span>
+              ) : (
+                'Tidak ada data sambungan antar bulan (akhir bulan lalu vs awal bulan ini) pada filter ini.'
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -602,13 +705,20 @@ export default function StockReconciliationPanel({
           ))}
 
         {auditTab === 'flow' &&
-          (report.flowChecks.length === 0 ? (
+          (filteredFlow.length === 0 ? (
             <div className="rounded-xl border border-dashed border-hairline bg-surface-soft py-8 px-4 text-center text-xs text-ink-muted">
-              Cek alur membutuhkan minimal 2 bulan stok serta data Selling-In & Realisasi pada PDU yang sama.
+              {statusFilter === 'selisih' && report.flowChecks.length > 0 ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#16A34A] dark:text-[#4ADE80]">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Seluruh alur Selling-In vs Realisasi cocok tanpa selisih.
+                </span>
+              ) : (
+                'Cek alur membutuhkan minimal 2 bulan stok serta data Selling-In & Realisasi pada PDU yang sama.'
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {report.flowChecks.map((f) => (
+              {filteredFlow.map((f) => (
                 <div
                   key={`${f.pduId}-${f.currBulan}`}
                   className={`rounded-xl border p-4 bg-surface-soft space-y-2 ${

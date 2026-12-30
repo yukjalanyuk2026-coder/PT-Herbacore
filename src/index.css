@@ -571,3 +571,85 @@
   transform: perspective(900px) rotateX(-4deg) translateY(-3px) scale(1.012);
   filter: brightness(1.05);
 }
+
+/* Cinematic Opening Bumper animations (exact eclipse + letter sweep choreography) */
+@keyframes bumper-eclipse-drop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -18%) scale(0.88);
+  }
+  55% {
+    opacity: 1;
+    transform: translate(-50%, 1%) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0%) scale(1);
+  }
+}
+
+@keyframes bumper-flare-sweep {
+  0% {
+    transform: translate(-180%, 50%) scaleX(0.7);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translate(-50%, 50%) scaleX(1.18);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(85%, 50%) scaleX(0.75);
+    opacity: 0.35;
+  }
+}
+
+@keyframes bumper-letter-in {
+  0% {
+    opacity: 0;
+    filter: blur(16px);
+    transform: translate3d(var(--letter-dx, 0px), 16px, 0) scale(1.22);
+  }
+  65% {
+    opacity: 1;
+    filter: blur(2px);
+    transform: translate3d(0, -3px, 0) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes bumper-fade-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.bumper-eclipse {
+  animation: bumper-eclipse-drop 1.15s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.bumper-rim-flare {
+  animation: bumper-flare-sweep 3.2s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.bumper-letter {
+  display: inline-block;
+  animation: bumper-letter-in 0.92s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.bumper-fade-up {
+  animation: bumper-fade-up 0.72s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
