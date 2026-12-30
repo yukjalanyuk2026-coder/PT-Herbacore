@@ -3,6 +3,7 @@ import { X, Send, Trash2, Copy, Check, GripHorizontal } from 'lucide-react';
 import { DisplayUnit, NavTab, PduDataset, PduId } from '../types/data';
 import { CombinedViewMetrics } from '../lib/analytics';
 import { buildAssistantContext } from '../lib/assistantContext';
+import { generateLocalHerbiReply } from '../lib/localHerbiEngine';
 
 interface FloatingAssistantProps {
   datasets: Record<PduId, PduDataset>;
@@ -27,11 +28,12 @@ const ORB_W = 92;
 const ORB_H = 104;
 
 const QUICK_PROMPTS = [
+  'Prediksi stok 30–90 hari & ROP',
+  'Simulasi stok jika penjualan naik 25%',
+  'Peluang realokasi stok antar PDU',
   'Ringkas temuan paling penting bulan ini',
-  'Stok PDU mana yang paling kritis?',
   'Kota mana wajib segera digarap?',
   'Outlet dormant mana harus dihubungi dulu?',
-  'Rekomendasi strategi PO & distribusi',
 ];
 
 function clampPos(x: number, y: number): { x: number; y: number } {
@@ -128,12 +130,13 @@ export default function FloatingAssistant({
   const [showTip, setShowTip] = useState(true);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [engineMode, setEngineMode] = useState<'auto' | 'local' | 'cloud'>('auto');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'Halo! Saya **Herbi**, asisten analis PT Herbacore. Tanyakan apa saja soal performa 5 PDU, stok akhir, kota yang belum tercover, atau prioritas dormant—saya jawab langsung dari angka dashboard aktif.',
+      text: 'Halo! Saya **Herbi**, asisten analis PT Herbacore. Sekarang saya bisa bekerja **100% gratis langsung dari data dashboard** (tanpa perlu API key). Tanyakan soal prediksi stok 30–90 hari, simulasi kenaikan penjualan, realokasi antar PDU, kota prioritas, outlet dormant, atau konversi satuan.',
     },
   ]);
 
@@ -236,30 +239,61 @@ export default function FloatingAssistant({
     setInput('');
     setLoading(true);
 
+    const runLocalUltra = async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 260));
+      const reply = generateLocalHerbiReply({
+        query,
+        datasets,
+        metrics,
+        selectedPdu,
+        activeTab,
+        unit,
+      });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          text: reply,
+        },
+      ]);
+    };
+
     try {
+      if (engineMode === 'local') {
+        await runLocalUltra();
+        return;
+      }
+
       const context = buildAssistantContext(datasets, metrics, selectedPdu, activeTab, unit);
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 4500);
       const response = await fetch('/api/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           message: query,
           context,
           history: nextHistory.slice(-8).map((m) => ({ role: m.role, text: m.text })),
         }),
       });
+      window.clearTimeout(timeoutId);
+
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok || !contentType.includes('application/json')) {
+        // Static hosting (Vercel/Netlify/GH Pages) or missing API key -> switch smoothly to Ultra Local Engine
+        setEngineMode('local');
+        await runLocalUltra();
+        return;
+      }
 
       const data = (await response.json()) as { reply?: string; error?: string };
-      if (!response.ok || !data.reply) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `e-${Date.now()}`,
-            role: 'assistant',
-            text: data.error || 'Maaf, terjadi kendala saat menghubungi layanan AI.',
-            error: true,
-          },
-        ]);
+      if (!data.reply) {
+        setEngineMode('local');
+        await runLocalUltra();
       } else {
+        setEngineMode('cloud');
         setMessages((prev) => [
           ...prev,
           {
@@ -270,15 +304,9 @@ export default function FloatingAssistant({
         ]);
       }
     } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `e-${Date.now()}`,
-          role: 'assistant',
-          text: 'Koneksi ke server AI terputus. Periksa jaringan lalu coba kirim ulang.',
-          error: true,
-        },
-      ]);
+      // Zero error popups: seamlessly power Herbi via Ultra Local Brain
+      setEngineMode('local');
+      await runLocalUltra();
     } finally {
       setLoading(false);
     }
@@ -356,21 +384,45 @@ export default function FloatingAssistant({
             dragging ? 'cursor-grabbing scale-105' : 'cursor-grab hover:scale-105'
           }`}
         >
-          <div
-            className={`relative w-full h-full drop-shadow-[0_12px_18px_rgba(20,38,30,0.22)] ${
-              loading
-                ? 'animate-herbi-thinking'
-                : dragging
-                ? ''
-                : 'animate-herbi-float'
-            }`}
-          >
+          <div className="relative w-full h-full drop-shadow-[0_12px_18px_rgba(20,38,30,0.22)]">
             <img
               src={MASCOT_BODY_SRC}
               alt="Maskot Asisten AI Herbi PT Herbacore"
               draggable={false}
               className="w-full h-full object-contain pointer-events-none select-none"
             />
+            {/* Blinking visor eyelid overlay aligned precisely to Herbi's eyes (442x502) */}
+            <svg
+              viewBox="0 0 442 502"
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full pointer-events-none select-none"
+            >
+              <defs>
+                <filter id="herbiLidSoft" x="-30%" y="-30%" width="160%" height="160%">
+                  <feGaussianBlur stdDeviation="1.4" />
+                </filter>
+              </defs>
+              <ellipse
+                cx="212"
+                cy="100"
+                rx="18.5"
+                ry="10.5"
+                transform="rotate(-3 212 100)"
+                fill="#030604"
+                filter="url(#herbiLidSoft)"
+                className="animate-herbi-blink"
+              />
+              <ellipse
+                cx="259"
+                cy="103.5"
+                rx="11"
+                ry="7"
+                transform="rotate(6 259 103.5)"
+                fill="#030604"
+                filter="url(#herbiLidSoft)"
+                className="animate-herbi-blink"
+              />
+            </svg>
             <img
               src={MASCOT_ARM_SRC}
               alt=""
@@ -404,9 +456,7 @@ export default function FloatingAssistant({
                 <img
                   src={MASCOT_FULL_SRC}
                   alt="Herbi"
-                  className={`w-[88%] h-[88%] object-contain ${
-                    loading ? 'animate-herbi-thinking' : ''
-                  }`}
+                  className="w-[88%] h-[88%] object-contain"
                 />
               </div>
               <div className="min-w-0">
@@ -416,7 +466,9 @@ export default function FloatingAssistant({
                 <p className="text-[11px] text-emerald-200/80 truncate">
                   {loading
                     ? 'Sedang menganalisis data...'
-                    : `Terhubung ke ${selectedPdu === 'all' ? '5 PDU aktif' : selectedPdu}`}
+                    : engineMode === 'cloud'
+                    ? `Gemini AI · ${selectedPdu === 'all' ? '5 PDU aktif' : selectedPdu}`
+                    : `Herbi Lokal (Gratis) · ${selectedPdu === 'all' ? '5 PDU' : selectedPdu}`}
                 </p>
               </div>
             </div>

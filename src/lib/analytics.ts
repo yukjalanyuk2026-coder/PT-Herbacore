@@ -11,6 +11,39 @@ import {
 } from '../types/data';
 import { PDU_PROFILES, PRODUCT_MAP } from '../data/masterData';
 
+export const MONTH_NAMES_ID: { no: number; name: string; short: string }[] = [
+  { no: 1, name: 'Januari', short: 'Jan' },
+  { no: 2, name: 'Februari', short: 'Feb' },
+  { no: 3, name: 'Maret', short: 'Mar' },
+  { no: 4, name: 'April', short: 'Apr' },
+  { no: 5, name: 'Mei', short: 'Mei' },
+  { no: 6, name: 'Juni', short: 'Jun' },
+  { no: 7, name: 'Juli', short: 'Jul' },
+  { no: 8, name: 'Agustus', short: 'Agu' },
+  { no: 9, name: 'September', short: 'Sep' },
+  { no: 10, name: 'Oktober', short: 'Okt' },
+  { no: 11, name: 'November', short: 'Nov' },
+  { no: 12, name: 'Desember', short: 'Des' },
+];
+
+export interface MonthComparison {
+  hasData: boolean;
+  monthNo: number;
+  monthName: string;
+  prevMonthName: string | null;
+  realisasiPcs: number;
+  realisasiKarton: number;
+  prevRealisasiPcs: number;
+  prevRealisasiKarton: number;
+  realisasiDeltaPct: number | null;
+  sellingInPcs: number;
+  sellingInKarton: number;
+  prevSellingInKarton: number;
+  sellingInDeltaPct: number | null;
+  outletOrder: number;
+  newOutlet: number;
+}
+
 export interface CombinedViewMetrics {
   selectedDatasets: PduDataset[];
   pdusWithSales: number;
@@ -37,6 +70,10 @@ export interface CombinedViewMetrics {
   totalStockOctKarton: number;
   stockDeltaPct: number | null;
   monthly: MonthlySummaryRow[];
+  allMonthly: MonthlySummaryRow[];
+  availableMonths: number[];
+  selectedMonth: number | 'all';
+  monthComparison: MonthComparison | null;
   cities: CityCoverageRow[];
   dormantTop: DormantOutletItem[];
   repeatTop: TopRepeatOutlet[];
@@ -74,7 +111,8 @@ export interface CombinedViewMetrics {
 
 export function computeCombinedMetrics(
   datasets: Record<PduId, PduDataset>,
-  selectedPdu: PduId | 'all'
+  selectedPdu: PduId | 'all',
+  selectedMonth: number | 'all' = 'all'
 ): CombinedViewMetrics {
   const selectedDatasets =
     selectedPdu === 'all' ? Object.values(datasets) : [datasets[selectedPdu]];
@@ -118,14 +156,76 @@ export function computeCombinedMetrics(
       }
     }
   }
-  const monthly = Array.from(monthMap.values()).sort((a, b) => a.bulanNo - b.bulanNo);
+  const allMonthly = Array.from(monthMap.values()).sort((a, b) => a.bulanNo - b.bulanNo);
+  const allStockMonths = selectedDatasets.flatMap((d) => d.stock.map((s) => s.bulanNo));
+  const availableMonths = Array.from(
+    new Set([...allMonthly.map((m) => m.bulanNo), ...allStockMonths])
+  ).sort((a, b) => a - b);
+
+  const monthly =
+    selectedMonth === 'all'
+      ? allMonthly
+      : allMonthly.filter((m) => m.bulanNo === selectedMonth);
+
+  // Month-over-month comparison when a specific month is chosen
+  let monthComparison: MonthComparison | null = null;
+  if (selectedMonth !== 'all') {
+    const curRow = allMonthly.find((m) => m.bulanNo === selectedMonth);
+    const prevRow =
+      selectedMonth > 1
+        ? allMonthly.find((m) => m.bulanNo === selectedMonth - 1) ||
+          [...allMonthly].filter((m) => m.bulanNo < selectedMonth).pop()
+        : undefined;
+    const monthMeta = MONTH_NAMES_ID.find((x) => x.no === selectedMonth);
+    const prevMeta = prevRow ? MONTH_NAMES_ID.find((x) => x.no === prevRow.bulanNo) : null;
+    const hasMonthStock = allStockMonths.includes(selectedMonth);
+    const curPcs = curRow?.realisasiPcs || 0;
+    const curKtn = curRow?.realisasiKarton || 0;
+    const prevPcs = prevRow?.realisasiPcs || 0;
+    const prevKtn = prevRow?.realisasiKarton || 0;
+    const curSiKtn = curRow?.sellingInKarton || 0;
+    const prevSiKtn = prevRow?.sellingInKarton || 0;
+
+    monthComparison = {
+      hasData: Boolean(curRow) || hasMonthStock,
+      monthNo: selectedMonth,
+      monthName: monthMeta?.name || `Bulan ${selectedMonth}`,
+      prevMonthName: prevMeta?.name || null,
+      realisasiPcs: curPcs,
+      realisasiKarton: curKtn,
+      prevRealisasiPcs: prevPcs,
+      prevRealisasiKarton: prevKtn,
+      realisasiDeltaPct:
+        prevPcs > 0 && curRow ? Number((((curPcs - prevPcs) / prevPcs) * 100).toFixed(1)) : null,
+      sellingInPcs: curRow?.sellingInPcs || 0,
+      sellingInKarton: curSiKtn,
+      prevSellingInKarton: prevSiKtn,
+      sellingInDeltaPct:
+        prevSiKtn > 0 && curRow ? Number((((curSiKtn - prevSiKtn) / prevSiKtn) * 100).toFixed(1)) : null,
+      outletOrder: curRow?.outletOrder || 0,
+      newOutlet: curRow?.newOutlet || 0,
+    };
+  }
+
+  const sellingInMonthlyAggRaw = selectedDatasets.flatMap((d) => d.sellingInMonthly);
+  const sellingInMonthlyAgg =
+    selectedMonth === 'all'
+      ? sellingInMonthlyAggRaw
+      : sellingInMonthlyAggRaw.filter((s) => s.bulanNo === selectedMonth);
 
   const totalRealisasiPcs = monthly.reduce((a, b) => a + b.realisasiPcs, 0);
   const totalRealisasiKarton = Number(monthly.reduce((a, b) => a + b.realisasiKarton, 0).toFixed(2));
   const totalSellingInPcs = monthly.reduce((a, b) => a + b.sellingInPcs, 0);
   const totalSellingInKarton = Number(monthly.reduce((a, b) => a + b.sellingInKarton, 0).toFixed(2));
-  const totalSellingInDpp = selectedDatasets.reduce((a, b) => a + b.sellingInDpp, 0);
-  const totalSellingInNetto = selectedDatasets.reduce((a, b) => a + b.sellingInNetto, 0);
+
+  const totalSellingInDpp =
+    selectedMonth === 'all'
+      ? selectedDatasets.reduce((a, b) => a + b.sellingInDpp, 0)
+      : sellingInMonthlyAgg.reduce((a, b) => a + b.dpp, 0);
+  const totalSellingInNetto =
+    selectedMonth === 'all'
+      ? selectedDatasets.reduce((a, b) => a + b.sellingInNetto, 0)
+      : sellingInMonthlyAgg.reduce((a, b) => a + b.netto, 0);
   const selisihSiPduKarton = Number((totalSellingInKarton - totalRealisasiKarton).toFixed(2));
 
   const outletResmi = selectedDatasets.reduce((a, b) => a + b.outletResmi, 0);
@@ -140,10 +240,14 @@ export function computeCombinedMetrics(
   const repeatRatePct =
     outletTransaksi > 0 ? Number(((outletRepeat / outletTransaksi) * 100).toFixed(1)) : null;
 
-  // Stock latest month (usually 11 = Nov)
-  const allStockMonths = selectedDatasets.flatMap((d) => d.stock.map((s) => s.bulanNo));
-  const latestStockMonth = allStockMonths.length > 0 ? Math.max(...allStockMonths) : 11;
-  const prevStockMonth = latestStockMonth > 1 ? latestStockMonth - 1 : 10;
+  // Stock target month: either selectedMonth or latest available month
+  const latestStockMonth =
+    selectedMonth !== 'all'
+      ? selectedMonth
+      : allStockMonths.length > 0
+      ? Math.max(...allStockMonths)
+      : 11;
+  const prevStockMonth = latestStockMonth > 1 ? latestStockMonth - 1 : 0;
 
   let totalStockNovPcs = 0;
   let totalStockNovKarton = 0;
@@ -152,10 +256,15 @@ export function computeCombinedMetrics(
 
   const stockByPdu = PDU_PROFILES.filter((p) => selectedPdu === 'all' || p.id === selectedPdu).map((p) => {
     const d = datasets[p.id];
-    const latestMonth = d.stock.length > 0 ? Math.max(...d.stock.map((s) => s.bulanNo)) : 11;
+    const latestMonth =
+      selectedMonth !== 'all'
+        ? selectedMonth
+        : d.stock.length > 0
+        ? Math.max(...d.stock.map((s) => s.bulanNo))
+        : 11;
     const prevMonth = latestMonth - 1;
     const novItems = d.stock.filter((s) => s.bulanNo === latestMonth);
-    const octItems = d.stock.filter((s) => s.bulanNo === prevMonth);
+    const octItems = prevMonth >= 1 ? d.stock.filter((s) => s.bulanNo === prevMonth) : [];
     const novPcs = novItems.reduce((a, b) => a + b.qtyPcs, 0);
     const novKarton = Number(novItems.reduce((a, b) => a + b.karton, 0).toFixed(2));
     const octPcs = octItems.reduce((a, b) => a + b.qtyPcs, 0);
@@ -194,10 +303,8 @@ export function computeCombinedMetrics(
 
   // Product mix merge
   const skuKeys = new Set<string>();
-  monthly.forEach((m) => Object.keys(m.byProductPcs).forEach((k) => skuKeys.add(k)));
+  allMonthly.forEach((m) => Object.keys(m.byProductPcs).forEach((k) => skuKeys.add(k)));
   selectedDatasets.forEach((d) => d.stock.forEach((s) => skuKeys.add(s.kodeProduk)));
-
-  const sellingInMonthlyAgg = selectedDatasets.flatMap((d) => d.sellingInMonthly);
 
   const productMix = Array.from(skuKeys)
     .map((kode) => {
@@ -207,7 +314,12 @@ export function computeCombinedMetrics(
         monthly.reduce((a, b) => a + (b.byProductKarton[kode] || 0), 0).toFixed(2)
       );
       const stockLatestPcs = selectedDatasets.reduce((sum, d) => {
-        const m = d.stock.length > 0 ? Math.max(...d.stock.map((s) => s.bulanNo)) : latestStockMonth;
+        const m =
+          selectedMonth !== 'all'
+            ? selectedMonth
+            : d.stock.length > 0
+            ? Math.max(...d.stock.map((s) => s.bulanNo))
+            : latestStockMonth;
         return (
           sum +
           d.stock
@@ -218,7 +330,12 @@ export function computeCombinedMetrics(
       const stockLatestKarton = Number(
         selectedDatasets
           .reduce((sum, d) => {
-            const m = d.stock.length > 0 ? Math.max(...d.stock.map((s) => s.bulanNo)) : latestStockMonth;
+            const m =
+              selectedMonth !== 'all'
+                ? selectedMonth
+                : d.stock.length > 0
+                ? Math.max(...d.stock.map((s) => s.bulanNo))
+                : latestStockMonth;
             return (
               sum +
               d.stock
@@ -276,10 +393,16 @@ export function computeCombinedMetrics(
     }
   }
 
-  const periodLabel =
-    selectedPdu === 'all'
-      ? `Regional 5 PDU · Mei – Nov 2026`
-      : datasets[selectedPdu].periodLabel;
+  const monthNameSelected =
+    selectedMonth === 'all'
+      ? null
+      : MONTH_NAMES_ID.find((x) => x.no === selectedMonth)?.name || `Bulan ${selectedMonth}`;
+
+  const periodLabel = monthNameSelected
+    ? `${selectedPdu === 'all' ? 'Regional 5 PDU' : PDU_PROFILES.find((p) => p.id === selectedPdu)?.nama || selectedPdu} · ${monthNameSelected} 2026`
+    : selectedPdu === 'all'
+    ? `Regional 5 PDU · Mei – Nov 2026`
+    : datasets[selectedPdu].periodLabel;
 
   return {
     selectedDatasets,
@@ -307,6 +430,10 @@ export function computeCombinedMetrics(
     totalStockOctKarton: Number(totalStockOctKarton.toFixed(2)),
     stockDeltaPct,
     monthly,
+    allMonthly,
+    availableMonths,
+    selectedMonth,
+    monthComparison,
     cities: selectedDatasets.flatMap((d) => d.cities).sort((a, b) => b.totalPcs - a.totalPcs),
     dormantTop: selectedDatasets.flatMap((d) => d.dormantTop).sort((a, b) => b.totalPcs - a.totalPcs),
     repeatTop: selectedDatasets.flatMap((d) => d.repeatTop).sort((a, b) => b.totalPcs - a.totalPcs),

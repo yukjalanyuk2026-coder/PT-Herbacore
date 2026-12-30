@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Download, CheckCircle2 } from 'lucide-react';
+import { Calendar, CheckCircle2, Download, TrendingDown, TrendingUp, X } from 'lucide-react';
 import {
   DisplayUnit,
   NavTab,
@@ -9,7 +9,8 @@ import {
   UploadParseResult,
 } from './types/data';
 import { INITIAL_SNAPSHOT_DATASETS, PDU_MAP, PDU_PROFILES } from './data/masterData';
-import { computeCombinedMetrics } from './lib/analytics';
+import { computeCombinedMetrics, MONTH_NAMES_ID } from './lib/analytics';
+import { fmtCompact, fmtDec, fmtInt, fmtPct } from './lib/format';
 import { aggregatePduDataset, exportConsolidatedMasterExcel } from './lib/excelParser';
 import {
   clearDatasetsStorage,
@@ -33,6 +34,7 @@ export default function App() {
   const [unitRules, setUnitRules] = useState<UnitOverrideRule[]>([]);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [selectedPdu, setSelectedPdu] = useState<PduId | 'all'>('all');
+  const [selectedMonth, setSelectedMonth] = useState<number | 'all'>('all');
   const [unit, setUnit] = useState<DisplayUnit>('karton');
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadTargetPdu, setUploadTargetPdu] = useState<PduId | undefined>(undefined);
@@ -57,8 +59,8 @@ export default function App() {
   };
 
   const metrics = useMemo(
-    () => computeCombinedMetrics(datasets, selectedPdu),
-    [datasets, selectedPdu]
+    () => computeCombinedMetrics(datasets, selectedPdu, selectedMonth),
+    [datasets, selectedPdu, selectedMonth]
   );
 
   const handleOpenUpload = (pduId?: PduId) => {
@@ -132,8 +134,40 @@ export default function App() {
             ))}
           </div>
 
-          {/* Right controls: Unit toggle + Quick Export */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right controls: Month filter + Unit toggle + Quick Export */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Month Period Filter (Januari - Desember) */}
+            <div className="relative inline-flex items-center">
+              <Calendar
+                aria-hidden="true"
+                className="w-3.5 h-3.5 text-[#0F766E] absolute left-3 pointer-events-none"
+              />
+              <select
+                aria-label="Filter periode bulan"
+                value={selectedMonth === 'all' ? 'all' : String(selectedMonth)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedMonth(val === 'all' ? 'all' : Number(val));
+                }}
+                className={`pl-8 pr-7 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30 ${
+                  selectedMonth !== 'all'
+                    ? 'bg-[#E6F4F1] border-[#0F766E]/40 text-[#0F766E]'
+                    : 'bg-white border-[#E2E8E5] text-[#14261E] hover:border-[#0F766E]'
+                }`}
+              >
+                <option value="all">Semua Bulan</option>
+                {MONTH_NAMES_ID.map((m) => {
+                  const has = metrics.availableMonths.includes(m.no);
+                  return (
+                    <option key={m.no} value={String(m.no)}>
+                      {m.name}
+                      {has ? ' •' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
             <div className="flex items-center gap-0.5 p-1 bg-white border border-[#E2E8E5] rounded-xl">
               <button
                 type="button"
@@ -170,40 +204,127 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        {/* Month-over-Month Comparison Strip (visible only when a single month is selected) */}
+        {metrics.monthComparison && (
+          <div className="mt-3 px-4 py-3 rounded-xl bg-white border border-[#0F766E]/25 flex flex-wrap items-center justify-between gap-3">
+            {metrics.monthComparison.hasData ? (
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+                <div>
+                  <span className="text-[#64756D]">Periode aktif: </span>
+                  <span className="font-display font-bold text-[#14261E]">
+                    {metrics.monthComparison.monthName} 2026
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 tabular-nums">
+                  <span className="text-[#64756D]">Realisasi:</span>
+                  <span className="font-num font-bold text-[#14261E]">
+                    {unit === 'karton'
+                      ? `${fmtDec(metrics.monthComparison.realisasiKarton, 1)} Ktn`
+                      : `${fmtCompact(metrics.monthComparison.realisasiPcs)} PCS`}
+                  </span>
+                  {metrics.monthComparison.realisasiDeltaPct !== null &&
+                    metrics.monthComparison.prevMonthName && (
+                      <span
+                        className={`inline-flex items-center gap-0.5 font-num font-semibold ${
+                          metrics.monthComparison.realisasiDeltaPct >= 0
+                            ? 'text-[#0F766E]'
+                            : 'text-[#DC2626]'
+                        }`}
+                      >
+                        {metrics.monthComparison.realisasiDeltaPct >= 0 ? (
+                          <TrendingUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <TrendingDown className="w-3.5 h-3.5" />
+                        )}
+                        {metrics.monthComparison.realisasiDeltaPct >= 0 ? '+' : ''}
+                        {fmtPct(metrics.monthComparison.realisasiDeltaPct, 1)} vs{' '}
+                        {metrics.monthComparison.prevMonthName}
+                      </span>
+                    )}
+                </div>
+
+                <div className="flex items-center gap-1.5 tabular-nums">
+                  <span className="text-[#64756D]">Selling-In:</span>
+                  <span className="font-num font-bold text-[#14261E]">
+                    {unit === 'karton'
+                      ? `${fmtDec(metrics.monthComparison.sellingInKarton, 1)} Ktn`
+                      : `${fmtCompact(metrics.monthComparison.sellingInPcs)} PCS`}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 tabular-nums">
+                  <span className="text-[#64756D]">Outlet order:</span>
+                  <span className="font-num font-bold text-[#14261E]">
+                    {fmtInt(metrics.monthComparison.outletOrder)}
+                  </span>
+                  <span className="text-[#0F766E] font-medium">
+                    (+{fmtInt(metrics.monthComparison.newOutlet)} baru)
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <span className="font-semibold text-[#14261E]">
+                  Belum ada data bulan {metrics.monthComparison.monthName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleOpenUpload()}
+                  className="text-[#0F766E] font-semibold hover:underline cursor-pointer"
+                >
+                  Upload Excel {metrics.monthComparison.monthName}
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSelectedMonth('all')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#52655C] hover:text-[#14261E] whitespace-nowrap cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              Semua bulan
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Main Infographic Viewport */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5">
-        {activeTab === 'overview' && (
-          <OverviewView
-            metrics={metrics}
-            datasets={datasets}
-            unit={unit}
-            selectedPdu={selectedPdu}
-            onSelectPdu={setSelectedPdu}
-            onNavigate={setActiveTab}
-            onOpenUpload={handleOpenUpload}
-          />
-        )}
-        {activeTab === 'distributor' && (
-          <DistributorView
-            datasets={datasets}
-            unit={unit}
-            onSelectPdu={(id) => {
-              setSelectedPdu(id);
-              setActiveTab('overview');
-            }}
-            onOpenUpload={handleOpenUpload}
-          />
-        )}
-        {activeTab === 'wilayah' && (
-          <CoverageView metrics={metrics} unit={unit} onOpenUpload={handleOpenUpload} />
-        )}
-        {activeTab === 'stok' && <StockView metrics={metrics} unit={unit} />}
-        {activeTab === 'outlet' && (
-          <OutletView metrics={metrics} unit={unit} onOpenUpload={handleOpenUpload} />
-        )}
-        {activeTab === 'produk' && <ProductSalesView metrics={metrics} unit={unit} />}
+        <div key={activeTab} className="report-page-enter">
+          {activeTab === 'overview' && (
+            <OverviewView
+              metrics={metrics}
+              datasets={datasets}
+              unit={unit}
+              selectedPdu={selectedPdu}
+              onSelectPdu={setSelectedPdu}
+              onNavigate={setActiveTab}
+              onOpenUpload={handleOpenUpload}
+            />
+          )}
+          {activeTab === 'distributor' && (
+            <DistributorView
+              datasets={datasets}
+              unit={unit}
+              onSelectPdu={(id) => {
+                setSelectedPdu(id);
+                setActiveTab('overview');
+              }}
+              onOpenUpload={handleOpenUpload}
+            />
+          )}
+          {activeTab === 'wilayah' && (
+            <CoverageView metrics={metrics} unit={unit} onOpenUpload={handleOpenUpload} />
+          )}
+          {activeTab === 'stok' && <StockView metrics={metrics} unit={unit} />}
+          {activeTab === 'outlet' && (
+            <OutletView metrics={metrics} unit={unit} onOpenUpload={handleOpenUpload} />
+          )}
+          {activeTab === 'produk' && <ProductSalesView metrics={metrics} unit={unit} />}
+        </div>
       </main>
 
       {/* Quiet minimal footer with live save status */}

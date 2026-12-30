@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -7,10 +8,11 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts';
-import { Upload, CheckCircle2, Clock } from 'lucide-react';
+import { Upload, CheckCircle2, Clock, Box, BarChart3 } from 'lucide-react';
 import { DisplayUnit, PduDataset, PduId } from '../types/data';
 import { PDU_PROFILES, PRODUCT_MAP } from '../data/masterData';
 import { fmtCompact, fmtDec, fmtInt, fmtPct, unitSuffix } from '../lib/format';
+import ThreeBarChart3D, { ThreeBarDatum } from './ThreeBarChart3D';
 
 interface DistributorViewProps {
   datasets: Record<PduId, PduDataset>;
@@ -25,6 +27,7 @@ export default function DistributorView({
   onSelectPdu,
   onOpenUpload,
 }: DistributorViewProps) {
+  const [chartView, setChartView] = useState<'3d' | '2d'>('3d');
   const suffix = unitSuffix(unit);
 
   const compareChartData = PDU_PROFILES.map((p) => {
@@ -41,14 +44,21 @@ export default function DistributorView({
         : stockItems.reduce((a, b) => a + b.qtyPcs, 0);
     return {
       name: p.shortName,
+      fullName: p.nama,
       realisasi: Number(salesVal.toFixed(2)),
       stok: Number(stockVal.toFixed(2)),
     };
   });
 
+  const threeData: ThreeBarDatum[] = compareChartData.map((c) => ({
+    label: c.name,
+    fullLabel: c.fullName,
+    values: { realisasi: c.realisasi, stok: c.stok },
+  }));
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="report-reveal flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#14261E]">
             Rapor 5 Distributor (PDU)
@@ -57,64 +67,93 @@ export default function DistributorView({
             Perbandingan kesiapan data, stok akhir terkonversi, dan cakupan wilayah
           </p>
         </div>
+
+        <div className="flex items-center gap-0.5 p-1 bg-white border border-[#E2E8E5] rounded-xl">
+          <button
+            type="button"
+            onClick={() => setChartView('3d')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              chartView === '3d' ? 'bg-[#0F766E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+            }`}
+          >
+            <Box className="w-3.5 h-3.5" /> Grafik 3D
+          </button>
+          <button
+            type="button"
+            onClick={() => setChartView('2d')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              chartView === '2d' ? 'bg-[#14261E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" /> Grafik 2D
+          </button>
+        </div>
       </div>
 
-      {/* Grouped Comparison Bar Chart */}
-      <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <h2 className="font-display text-base font-bold text-[#14261E]">
-            Volume Realisasi vs Sisa Stok Akhir ({suffix})
-          </h2>
-          <div className="flex items-center gap-4 text-xs text-[#52655C]">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-sm bg-[#14261E]" />
-              Total Realisasi
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-sm bg-[#0F766E]" />
-              Stok Akhir (Nov)
-            </span>
+      {/* Grouped Comparison 3D / 2D Bar Chart */}
+      <div className="report-reveal" style={{ ['--reveal-delay' as string]: '90ms' }}>
+        {chartView === '3d' ? (
+          <ThreeBarChart3D
+            data={threeData}
+            series={[
+              { key: 'realisasi', label: 'Total Realisasi', color: '#F59E0B' },
+              { key: 'stok', label: 'Stok Akhir', color: '#14B8A6' },
+            ]}
+            mode="grouped"
+            unitLabel={suffix}
+            isDecimal={unit === 'karton'}
+            height={360}
+            title={`Volume Realisasi vs Sisa Stok Akhir (${suffix})`}
+            subtitle="Putar ruang 3D untuk membandingkan kapasitas & pergerakan 5 PDU"
+          />
+        ) : (
+          <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h2 className="font-display text-base font-bold text-[#14261E]">
+                Volume Realisasi vs Sisa Stok Akhir ({suffix})
+              </h2>
+              <div className="flex items-center gap-4 text-xs text-[#52655C]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#14261E]" />
+                  Total Realisasi
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#0F766E]" />
+                  Stok Akhir (Nov)
+                </span>
+              </div>
+            </div>
+            <div className="h-[260px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={compareChartData} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" vertical={false} />
+                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#52655C' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: '#64756D' }} axisLine={false} tickLine={false} tickFormatter={(v) => fmtCompact(v)} />
+                  <Tooltip
+                    formatter={(v: unknown, name: unknown) => [
+                      `${unit === 'karton' ? fmtDec(Number(v), 2) : fmtInt(Number(v))} ${suffix}`,
+                      name === 'realisasi' ? 'Total Realisasi' : 'Stok Akhir Nov',
+                    ]}
+                    contentStyle={{
+                      backgroundColor: '#14261E',
+                      border: 'none',
+                      borderRadius: '8px',
+                      color: '#FFFFFF',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Bar dataKey="realisasi" fill="#14261E" radius={[6, 6, 0, 0]} barSize={28} animationDuration={680} />
+                  <Bar dataKey="stok" fill="#0F766E" radius={[6, 6, 0, 0]} barSize={28} animationDuration={820} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
-        </div>
-        <div className="h-[240px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={compareChartData} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" vertical={false} />
-              <XAxis
-                dataKey="name"
-                tick={{ fontSize: 12, fill: '#52655C' }}
-                axisLine={false}
-                tickLine={false}
-              />
-              <YAxis
-                tick={{ fontSize: 11, fill: '#64756D' }}
-                axisLine={false}
-                tickLine={false}
-                tickFormatter={(v) => fmtCompact(v)}
-              />
-              <Tooltip
-                formatter={(v: unknown, name: unknown) => [
-                  `${unit === 'karton' ? fmtDec(Number(v), 2) : fmtInt(Number(v))} ${suffix}`,
-                  name === 'realisasi' ? 'Total Realisasi' : 'Stok Akhir Nov',
-                ]}
-                contentStyle={{
-                  backgroundColor: '#14261E',
-                  border: 'none',
-                  borderRadius: '8px',
-                  color: '#FFFFFF',
-                  fontSize: '12px',
-                }}
-              />
-              <Bar dataKey="realisasi" fill="#14261E" radius={[6, 6, 0, 0]} barSize={28} />
-              <Bar dataKey="stok" fill="#0F766E" radius={[6, 6, 0, 0]} barSize={28} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+        )}
       </div>
 
       {/* 5 Executive Distributor Infographic Scorecards (No Table!) */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-        {PDU_PROFILES.map((p) => {
+        {PDU_PROFILES.map((p, idx) => {
           const d = datasets[p.id];
           const latestMonth = d.stock.length > 0 ? Math.max(...d.stock.map((s) => s.bulanNo)) : 11;
           const novStock = d.stock.filter((s) => s.bulanNo === latestMonth);
@@ -133,7 +172,8 @@ export default function DistributorView({
           return (
             <div
               key={p.id}
-              className="bg-white rounded-2xl border border-[#E2E8E5] p-6 flex flex-col justify-between"
+              style={{ ['--reveal-delay' as string]: `${140 + idx * 70}ms` }}
+              className="report-reveal report-card-3d bg-white rounded-2xl border border-[#E2E8E5] p-6 flex flex-col justify-between"
             >
               <div>
                 <div className="flex items-start justify-between gap-3">
@@ -178,11 +218,9 @@ export default function DistributorView({
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-[#64756D]">Stok Nov</p>
+                    <p className="text-[11px] text-[#64756D]">Stok Akhir</p>
                     <p className="font-num text-base font-bold text-[#0F766E] mt-0.5">
-                      {unit === 'karton'
-                        ? fmtDec(totalNovKtn, 1)
-                        : fmtCompact(totalNovPcs)}
+                      {unit === 'karton' ? fmtDec(totalNovKtn, 1) : fmtCompact(totalNovPcs)}
                     </p>
                   </div>
                   <div>
@@ -193,12 +231,12 @@ export default function DistributorView({
                   </div>
                 </div>
 
-                {/* Visual SKU Stock Mini-Bars */}
+                {/* Visual Animated SKU Stock Mini-Bars */}
                 <div className="mt-5 space-y-2">
                   <p className="text-[11px] font-semibold text-[#52655C]">
                     Komposisi Stok Akhir ({suffix})
                   </p>
-                  {novStock.map((s) => {
+                  {novStock.map((s, sIdx) => {
                     const meta = PRODUCT_MAP[s.kodeProduk];
                     const v = unit === 'karton' ? s.karton : s.qtyPcs;
                     const pct = Math.max(4, Math.min(100, (v / maxSkuVal) * 100));
@@ -217,10 +255,11 @@ export default function DistributorView({
                         </div>
                         <div className="h-1.5 rounded-full bg-[#EFF3F1] overflow-hidden">
                           <div
-                            className="h-full rounded-full"
+                            className="report-bar-grow h-full rounded-full"
                             style={{
                               width: `${pct}%`,
                               backgroundColor: meta?.color || p.color,
+                              ['--reveal-delay' as string]: `${220 + idx * 55 + sIdx * 45}ms`,
                             }}
                           />
                         </div>

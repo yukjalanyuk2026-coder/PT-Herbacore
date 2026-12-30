@@ -7,14 +7,13 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
-  PieChart,
-  Pie,
-  Cell,
 } from 'recharts';
-import { Users, Repeat, AlertCircle } from 'lucide-react';
+import { Users, Repeat, AlertCircle, Box, BarChart3 } from 'lucide-react';
 import { CombinedViewMetrics } from '../lib/analytics';
 import { DisplayUnit, PduId } from '../types/data';
 import { fmtCompact, fmtDec, fmtInt, fmtPct, unitSuffix } from '../lib/format';
+import { Donut3DChart, Funnel3DStage } from './Chart3DVisuals';
+import ThreeBarChart3D, { ThreeBarDatum } from './ThreeBarChart3D';
 
 interface OutletViewProps {
   metrics: CombinedViewMetrics;
@@ -24,11 +23,12 @@ interface OutletViewProps {
 
 export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewProps) {
   const [dormantFilter, setDormantFilter] = useState<'all' | 'TINGGI' | 'SEDANG' | 'RENDAH'>('all');
+  const [acqView, setAcqView] = useState<'3d' | '2d'>('3d');
   const suffix = unitSuffix(unit);
 
   if (metrics.outletTransaksi === 0) {
     return (
-      <div className="bg-white rounded-2xl border border-[#E2E8E5] p-12 text-center">
+      <div className="report-reveal bg-white rounded-2xl border border-[#E2E8E5] p-12 text-center">
         <Users className="w-8 h-8 text-[#0F766E] mx-auto mb-3" />
         <h2 className="font-display text-xl font-bold text-[#14261E]">
           Belum ada data outlet untuk filter ini
@@ -64,20 +64,33 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
       label: 'Aktif (OA 3 Bln)',
       value: metrics.outletAktif,
       color: '#0F766E',
-      pct: metrics.outletResmi > 0 ? (metrics.outletAktif / metrics.outletResmi) * 100 : (metrics.outletAktif / metrics.outletTransaksi) * 100,
+      pct:
+        metrics.outletResmi > 0
+          ? (metrics.outletAktif / metrics.outletResmi) * 100
+          : (metrics.outletAktif / metrics.outletTransaksi) * 100,
     },
     {
       label: 'Repeat (≥2x)',
       value: metrics.outletRepeat,
       color: '#15803D',
-      pct: metrics.outletResmi > 0 ? (metrics.outletRepeat / metrics.outletResmi) * 100 : (metrics.outletRepeat / metrics.outletTransaksi) * 100,
+      pct:
+        metrics.outletResmi > 0
+          ? (metrics.outletRepeat / metrics.outletResmi) * 100
+          : (metrics.outletRepeat / metrics.outletTransaksi) * 100,
     },
   ];
 
   const newOutletData = metrics.monthly.map((m) => ({
     bulan: m.bulan.slice(0, 3),
+    fullBulan: m.bulan,
     newOutlet: m.newOutlet,
     activeOutlet: m.outletOrder,
+  }));
+
+  const threeAcqData: ThreeBarDatum[] = newOutletData.map((r) => ({
+    label: r.bulan,
+    fullLabel: r.fullBulan,
+    values: { activeOutlet: r.activeOutlet, newOutlet: r.newOutlet },
   }));
 
   const repeatBucketChart = metrics.repeatBuckets.map((b) => ({
@@ -88,6 +101,11 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
 
   const channelTotalPcs = metrics.channelSplit.reduce((a, b) => a + b.pcs, 0);
   const channelColors = ['#14261E', '#0F766E', '#D97706', '#64748B'];
+  const channelDonutData = metrics.channelSplit.map((c, idx) => ({
+    name: c.label,
+    value: c.pcs,
+    color: channelColors[idx % channelColors.length],
+  }));
 
   const filteredDormant = metrics.dormantTop.filter(
     (d) => dormantFilter === 'all' || d.prioritas === dormantFilter
@@ -97,92 +115,117 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
 
   return (
     <div className="space-y-6">
-      <div>
+      <div className="report-reveal">
         <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#14261E]">
           Performa Outlet, Repeat & Dormant
         </h1>
         <p className="text-sm text-[#64756D] mt-1">
-          Visualisasi funnel akuisisi, loyalitas pembelian ulang, dan target reaktivasi
+          Visualisasi funnel 3D akuisisi, loyalitas pembelian ulang, dan target reaktivasi
         </p>
       </div>
 
-      {/* Executive Funnel Infographic */}
-      <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6">
-        <h2 className="font-display text-lg font-bold text-[#14261E] mb-4">
-          Funnel Penetrasi Outlet
+      {/* 3D Perspective Funnel Infographic */}
+      <div
+        className="report-reveal bg-white rounded-2xl border border-[#E2E8E5] p-6"
+        style={{ ['--reveal-delay' as string]: '70ms' }}
+      >
+        <h2 className="font-display text-lg font-bold text-[#14261E] mb-1">
+          Funnel Penetrasi Outlet 3D
         </h2>
-        <div className="space-y-3.5">
-          {funnelSteps.map((step) => (
-            <div key={step.label} className="grid grid-cols-12 items-center gap-3">
-              <div className="col-span-4 sm:col-span-3 text-xs sm:text-sm font-semibold text-[#14261E]">
-                {step.label}
-              </div>
-              <div className="col-span-6 sm:col-span-7">
-                <div className="h-8 rounded-lg bg-[#F1F5F3] overflow-hidden">
-                  <div
-                    className="h-full rounded-lg flex items-center px-3 transition-all"
-                    style={{
-                      width: `${Math.max(12, Math.min(100, step.pct))}%`,
-                      backgroundColor: step.color,
-                    }}
-                  >
-                    <span
-                      className={`font-num text-xs font-bold ${
-                        step.color === '#CBD5E1' ? 'text-[#14261E]' : 'text-white'
-                      }`}
-                    >
-                      {fmtPct(step.pct, 1)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div className="col-span-2 text-right font-num text-sm sm:text-base font-bold text-[#14261E]">
-                {fmtInt(step.value)}
-              </div>
-            </div>
-          ))}
-        </div>
+        <p className="text-xs text-[#64756D] mb-4">
+          Lapisan konversi dari populasi resmi hingga pelanggan repeat order
+        </p>
+        <Funnel3DStage steps={funnelSteps} unitText="outlet" />
       </div>
 
-      {/* New Outlet Trend + Repeat Frequency Distribution */}
+      {/* New Outlet Trend (3D / 2D) + Repeat Frequency Distribution */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-6 bg-white rounded-2xl border border-[#E2E8E5] p-6">
-          <h2 className="font-display text-lg font-bold text-[#14261E]">
-            Akuisisi New Outlet vs Outlet Order
-          </h2>
-          <p className="text-xs text-[#64756D] mb-4">
-            Jumlah outlet pertama kali belanja vs total aktif per bulan
-          </p>
-          <div className="h-[250px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={newOutletData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" vertical={false} />
-                <XAxis dataKey="bulan" tick={{ fontSize: 12, fill: '#52655C' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: '#64756D' }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#14261E',
-                    border: 'none',
-                    borderRadius: '8px',
-                    color: '#FFFFFF',
-                    fontSize: '12px',
-                  }}
-                />
-                <Bar dataKey="activeOutlet" name="Outlet Order" fill="#CBD5E1" radius={[5, 5, 0, 0]} barSize={20} />
-                <Bar dataKey="newOutlet" name="New Outlet" fill="#0F766E" radius={[5, 5, 0, 0]} barSize={20} />
-              </BarChart>
-            </ResponsiveContainer>
+        <div
+          className="report-reveal lg:col-span-7 flex flex-col gap-3"
+          style={{ ['--reveal-delay' as string]: '150ms' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#14261E]">
+                Akuisisi New Outlet vs Outlet Order
+              </h2>
+              <p className="text-xs text-[#64756D]">
+                Jumlah outlet pertama kali belanja vs total aktif per bulan
+              </p>
+            </div>
+            <div className="flex items-center gap-0.5 p-1 bg-white border border-[#E2E8E5] rounded-lg">
+              <button
+                type="button"
+                onClick={() => setAcqView('3d')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  acqView === '3d' ? 'bg-[#0F766E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+                }`}
+              >
+                <Box className="w-3.5 h-3.5" /> 3D
+              </button>
+              <button
+                type="button"
+                onClick={() => setAcqView('2d')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  acqView === '2d' ? 'bg-[#14261E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" /> 2D
+              </button>
+            </div>
           </div>
+
+          {acqView === '3d' ? (
+            <ThreeBarChart3D
+              data={threeAcqData}
+              series={[
+                { key: 'activeOutlet', label: 'Outlet Order', color: '#64748B' },
+                { key: 'newOutlet', label: 'New Outlet', color: '#14B8A6' },
+              ]}
+              mode="grouped"
+              unitLabel="outlet"
+              isDecimal={false}
+              height={310}
+            />
+          ) : (
+            <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6 flex-1 min-h-[310px]">
+              <div className="h-[260px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={newOutletData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" vertical={false} />
+                    <XAxis dataKey="bulan" tick={{ fontSize: 12, fill: '#52655C' }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fontSize: 11, fill: '#64756D' }} axisLine={false} tickLine={false} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#14261E',
+                        border: 'none',
+                        borderRadius: '8px',
+                        color: '#FFFFFF',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Bar dataKey="activeOutlet" name="Outlet Order" fill="#CBD5E1" radius={[5, 5, 0, 0]} barSize={20} animationDuration={680} />
+                    <Bar dataKey="newOutlet" name="New Outlet" fill="#0F766E" radius={[5, 5, 0, 0]} barSize={20} animationDuration={820} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
         </div>
 
-        <div className="lg:col-span-6 bg-white rounded-2xl border border-[#E2E8E5] p-6">
-          <h2 className="font-display text-lg font-bold text-[#14261E]">
-            Distribusi Frekuensi Repeat Order
-          </h2>
-          <p className="text-xs text-[#64756D] mb-4">
-            Semakin kanan semakin loyal — jumlah outlet & volume ({suffix})
-          </p>
-          <div className="h-[250px] w-full">
+        <div
+          className="report-reveal lg:col-span-5 bg-white rounded-2xl border border-[#E2E8E5] p-6 flex flex-col justify-between"
+          style={{ ['--reveal-delay' as string]: '220ms' }}
+        >
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#14261E]">
+              Distribusi Frekuensi Repeat Order
+            </h2>
+            <p className="text-xs text-[#64756D] mb-4">
+              Semakin kanan semakin loyal — jumlah outlet & volume ({suffix})
+            </p>
+          </div>
+          <div className="h-[285px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={repeatBucketChart} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" vertical={false} />
@@ -203,16 +246,19 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
                     fontSize: '12px',
                   }}
                 />
-                <Bar dataKey="outlet" name="outlet" fill="#14261E" radius={[5, 5, 0, 0]} barSize={28} />
+                <Bar dataKey="outlet" name="outlet" fill="#14261E" radius={[6, 6, 0, 0]} barSize={28} animationDuration={820} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
       </div>
 
-      {/* Top Loyal Outlets + Channel Split */}
+      {/* Top Loyal Outlets + 3D Channel Mix Donut */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-8 bg-white rounded-2xl border border-[#E2E8E5] p-6">
+        <div
+          className="report-reveal lg:col-span-8 bg-white rounded-2xl border border-[#E2E8E5] p-6"
+          style={{ ['--reveal-delay' as string]: '250ms' }}
+        >
           <div className="flex items-center gap-2 mb-4">
             <Repeat className="w-4 h-4 text-[#0F766E]" />
             <h2 className="font-display text-lg font-bold text-[#14261E]">
@@ -238,8 +284,11 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
                 </div>
                 <div className="h-2 rounded-full bg-[#EFF3F1] overflow-hidden ml-7">
                   <div
-                    className="h-full rounded-full bg-[#0F766E]"
-                    style={{ width: `${Math.max(4, (o.totalPcs / maxRepeatPcs) * 100)}%` }}
+                    className="report-bar-grow h-full rounded-full bg-[#0F766E]"
+                    style={{
+                      width: `${Math.max(4, (o.totalPcs / maxRepeatPcs) * 100)}%`,
+                      ['--reveal-delay' as string]: `${220 + idx * 65}ms`,
+                    }}
                   />
                 </div>
               </div>
@@ -247,47 +296,26 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
           </div>
         </div>
 
-        {/* Channel Mix Donut */}
-        <div className="lg:col-span-4 bg-white rounded-2xl border border-[#E2E8E5] p-6 flex flex-col justify-between">
+        {/* 3D Extruded Channel Mix Donut */}
+        <div
+          className="report-reveal lg:col-span-4 bg-white rounded-2xl border border-[#E2E8E5] p-6 flex flex-col justify-between"
+          style={{ ['--reveal-delay' as string]: '300ms' }}
+        >
           <div>
-            <h2 className="font-display text-lg font-bold text-[#14261E]">
-              Komposisi Kanal
-            </h2>
-            <p className="text-xs text-[#64756D]">
-              Porsi volume PBF/Grosir vs Apotek
-            </p>
+            <h2 className="font-display text-lg font-bold text-[#14261E]">Komposisi Kanal 3D</h2>
+            <p className="text-xs text-[#64756D]">Porsi volume PBF/Grosir vs Apotek</p>
           </div>
-          {metrics.channelSplit.length > 0 && (
+          {channelDonutData.length > 0 && (
             <>
-              <div className="h-[180px] w-full my-2">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={metrics.channelSplit}
-                      dataKey="pcs"
-                      nameKey="label"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={52}
-                      outerRadius={78}
-                      stroke="none"
-                    >
-                      {metrics.channelSplit.map((_, idx) => (
-                        <Cell key={idx} fill={channelColors[idx % channelColors.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      formatter={(v: unknown) => [fmtInt(Number(v)), 'PCS']}
-                      contentStyle={{
-                        backgroundColor: '#14261E',
-                        border: 'none',
-                        borderRadius: '8px',
-                        color: '#FFFFFF',
-                        fontSize: '12px',
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
+              <div className="my-2">
+                <Donut3DChart
+                  data={channelDonutData}
+                  centerValue={channelTotalPcs > 0 ? fmtCompact(channelTotalPcs) : '0'}
+                  centerLabel="Total PCS"
+                  depth={20}
+                  height={200}
+                  unitLabel="PCS"
+                />
               </div>
               <div className="space-y-2.5 pt-3 border-t border-[#EFF3F1]">
                 {metrics.channelSplit.map((c, idx) => (
@@ -312,7 +340,10 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
       </div>
 
       {/* Dormant Priority Action Cards (NO TABLE!) */}
-      <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6">
+      <div
+        className="report-reveal bg-white rounded-2xl border border-[#E2E8E5] p-6"
+        style={{ ['--reveal-delay' as string]: '340ms' }}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
             <div className="flex items-center gap-2">
@@ -347,7 +378,7 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
           {filteredDormant.map((d) => (
             <div
               key={d.idOutlet}
-              className="rounded-xl border border-[#E2E8E5] bg-[#FAFCFB] p-4 flex flex-col justify-between gap-3"
+              className="report-card-3d rounded-xl border border-[#E2E8E5] bg-[#FAFCFB] p-4 flex flex-col justify-between gap-3"
             >
               <div>
                 <div className="flex items-center justify-between text-[11px] mb-1">

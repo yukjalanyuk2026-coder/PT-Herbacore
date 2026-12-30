@@ -149,3 +149,202 @@
   animation: herbi-ring 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
   will-change: transform, opacity;
 }
+
+/* Natural blink + subtle double-blink on Herbi's visor eyes */
+@keyframes herbi-blink {
+  0%, 38%, 44%, 84%, 90%, 96%, 100% {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+  40.5%, 41.5%, 86.5%, 87.5%, 92.5%, 93.5% {
+    transform: scaleY(1.08);
+    opacity: 1;
+  }
+}
+
+.animate-herbi-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: herbi-blink 5.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Creative Report Animations (compositor-only, respects prefers-reduced-motion) */
+@keyframes report-page-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes report-card-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes report-bar-grow {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.35;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes report-slab-rise {
+  0% {
+    opacity: 0;
+    transform: perspective(900px) rotateX(22deg) translateY(18px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateX(0deg) translateY(0) scale(1);
+  }
+}
+
+@keyframes report-shimmer-line {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes report-glow-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.28;
+  }
+  50% {
+    transform: translate3d(28px, -18px, 0) scale(1.12);
+    opacity: 0.42;
+  }
+}
+
+@keyframes report-glow-drift-alt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.18;
+  }
+  50% {
+    transform: translate3d(-24px, 16px, 0) scale(1.08);
+    opacity: 0.32;
+  }
+}
+
+@keyframes report-sheen-sweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-18deg);
+  }
+}
+
+.report-page-enter {
+  animation: report-page-enter 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.report-reveal {
+  animation: report-card-enter 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--reveal-delay, 0ms);
+  will-change: transform, opacity;
+}
+
+.report-slab-enter {
+  animation: report-slab-rise 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--reveal-delay, 0ms);
+  will-change: transform, opacity;
+}
+
+.report-bar-grow {
+  transform-origin: left center;
+  animation: report-bar-grow 0.78s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--reveal-delay, 120ms);
+  will-change: transform, opacity;
+}
+
+.report-card-3d {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.2s ease;
+}
+
+.report-card-3d:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 28px -12px rgba(20, 38, 30, 0.16), 0 4px 10px -6px rgba(15, 118, 110, 0.12);
+}
+
+.report-card-3d::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.28) 50%, transparent 100%);
+  transform: translateX(-140%) skewX(-18deg);
+  opacity: 0;
+}
+
+.report-card-3d:hover::after {
+  opacity: 1;
+  animation: report-sheen-sweep 0.75s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.report-hero-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.report-hero-shimmer::before {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  width: 42%;
+  background: linear-gradient(90deg, transparent 0%, #34d399 45%, #fbbf24 75%, transparent 100%);
+  animation: report-shimmer-line 4.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.report-orb-a {
+  animation: report-glow-drift 9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.report-orb-b {
+  animation: report-glow-drift-alt 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* 3D Extruded Donut interactive slice lift */
+.donut-3d-slice {
+  transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), filter 0.24s ease;
+  cursor: pointer;
+}
+
+.funnel-3d-tier {
+  transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), filter 0.2s ease;
+}
+
+.funnel-3d-tier:hover {
+  transform: perspective(900px) rotateX(-4deg) translateY(-3px) scale(1.012);
+  filter: brightness(1.05);
+}

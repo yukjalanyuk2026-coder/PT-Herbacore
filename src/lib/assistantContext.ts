@@ -2,6 +2,7 @@ import { CombinedViewMetrics } from './analytics';
 import { DisplayUnit, NavTab, PduDataset, PduId } from '../types/data';
 import { PDU_PROFILES, PRODUCT_MAP, PRODUCT_MASTER } from '../data/masterData';
 import { fmtDec, fmtInt, fmtPct, fmtRupiahCompact } from './format';
+import { buildPredictiveStockReport } from './predictiveStock';
 
 export function buildAssistantContext(
   datasets: Record<PduId, PduDataset>,
@@ -113,6 +114,23 @@ export function buildAssistantContext(
     lines.push(
       `\nKOMPOSISI KANAL: ${metrics.channelSplit.map((c) => `${c.label}: ${fmtInt(c.pcs)} PCS (${c.outlet} outlet)`).join(', ')}`
     );
+  }
+
+  // Predictive Stock Intelligence (DOI, ROP, PO, Rebalancing)
+  const pred = buildPredictiveStockReport(datasets, metrics.allMonthly, selectedPdu);
+  lines.push('\nANALISIS PREDIKTIF STOK (ROP 28 hr, Target Cover 60 hr):');
+  for (const f of pred.pduForecasts) {
+    lines.push(
+      `- ${f.shortName} [${f.riskLevel}]: Stok=${fmtDec(f.novKarton, 1)} Ktn, DOI=${f.doiDays !== null ? Math.round(f.doiDays) + ' hr' : 'N/A'} (${f.velocityBasis}), ROP=${fmtDec(f.ropKarton, 1)} Ktn, Saran PO=${f.recommendedPoKarton} Ktn, Proj30/60/90=${f.proj30Karton}/${f.proj60Karton}/${f.proj90Karton} Ktn`
+    );
+  }
+  if (pred.rebalanceOpportunities.length > 0) {
+    lines.push('PELUANG REALOKASI ANTAR PDU:');
+    for (const r of pred.rebalanceOpportunities) {
+      lines.push(
+        `- ${r.displayName}: pindah ±${r.transferKarton} Ktn dari ${r.donorPdu} (${r.donorKarton} Ktn) ke ${r.receiverPdu} (${r.receiverKarton} Ktn, ${r.reason})`
+      );
+    }
   }
 
   lines.push(

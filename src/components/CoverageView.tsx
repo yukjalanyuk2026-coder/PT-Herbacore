@@ -8,11 +8,13 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts';
-import { AlertTriangle, MapPin } from 'lucide-react';
+import { AlertTriangle, MapPin, Box, BarChart3 } from 'lucide-react';
 import { CombinedViewMetrics } from '../lib/analytics';
 import { DisplayUnit, PduId } from '../types/data';
 import { fmtCompact, fmtDec, fmtInt, fmtPct, unitSuffix } from '../lib/format';
 import IndonesiaMap3D from './IndonesiaMap3D';
+import { AnimatedNumber } from './Chart3DVisuals';
+import ThreeBarChart3D, { ThreeBarDatum } from './ThreeBarChart3D';
 
 interface CoverageViewProps {
   metrics: CombinedViewMetrics;
@@ -25,6 +27,7 @@ type CoverageFilter = 'all' | 'low' | 'mid' | 'high' | 'anomaly';
 export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageViewProps) {
   const [filter, setFilter] = useState<CoverageFilter>('all');
   const [selectedProv, setSelectedProv] = useState<string>('all');
+  const [cityChartView, setCityChartView] = useState<'3d' | '2d'>('3d');
   const suffix = unitSuffix(unit);
 
   const provinces = useMemo(
@@ -53,11 +56,22 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
         .sort((a, b) => b.totalPcs - a.totalPcs)
         .slice(0, 10)
         .map((c) => ({
-          kota: c.kota.length > 10 ? `${c.kota.slice(0, 9)}…` : c.kota,
+          kota: c.kota.length > 8 ? `${c.kota.slice(0, 7)}…` : c.kota,
           fullKota: c.kota,
           value: unit === 'karton' ? c.totalKarton : c.totalPcs,
         })),
     [metrics.cities, unit]
+  );
+
+  const threeCityData: ThreeBarDatum[] = useMemo(
+    () =>
+      topVolumeCities.map((c, idx) => ({
+        label: c.kota,
+        fullLabel: c.fullKota,
+        highlight: idx === 0,
+        values: { volume: c.value },
+      })),
+    [topVolumeCities]
   );
 
   const stats = useMemo(() => {
@@ -73,10 +87,14 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
   }, [metrics.cities]);
 
   const getTileStyle = (pct: number | null) => {
-    if (pct === null) return { bg: 'bg-[#F1F5F9]', border: 'border-[#CBD5E1]', text: 'text-[#475569]', label: 'Luar Resmi' };
-    if (pct > 100) return { bg: 'bg-[#EFF6FF]', border: 'border-[#3B82F6]', text: 'text-[#1D4ED8]', label: '>100% Cek Master' };
-    if (pct >= 65) return { bg: 'bg-[#E6F4F1]', border: 'border-[#0F766E]', text: 'text-[#0F766E]', label: 'Kuat' };
-    if (pct >= 30) return { bg: 'bg-[#FFFBEB]', border: 'border-[#D97706]', text: 'text-[#B45309]', label: 'Sedang' };
+    if (pct === null)
+      return { bg: 'bg-[#F1F5F9]', border: 'border-[#CBD5E1]', text: 'text-[#475569]', label: 'Luar Resmi' };
+    if (pct > 100)
+      return { bg: 'bg-[#EFF6FF]', border: 'border-[#3B82F6]', text: 'text-[#1D4ED8]', label: '>100% Cek Master' };
+    if (pct >= 65)
+      return { bg: 'bg-[#E6F4F1]', border: 'border-[#0F766E]', text: 'text-[#0F766E]', label: 'Kuat' };
+    if (pct >= 30)
+      return { bg: 'bg-[#FFFBEB]', border: 'border-[#D97706]', text: 'text-[#B45309]', label: 'Sedang' };
     return { bg: 'bg-[#FEF2F2]', border: 'border-[#DC2626]', text: 'text-[#B91C1C]', label: 'Rendah' };
   };
 
@@ -91,7 +109,7 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
 
   if (metrics.cities.length === 0) {
     return (
-      <div className="bg-white rounded-2xl border border-[#E2E8E5] p-12 text-center">
+      <div className="report-reveal bg-white rounded-2xl border border-[#E2E8E5] p-12 text-center">
         <MapPin className="w-8 h-8 text-[#0F766E] mx-auto mb-3" />
         <h2 className="font-display text-xl font-bold text-[#14261E]">
           Belum ada data wilayah untuk filter ini
@@ -112,17 +130,16 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="report-reveal flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#14261E]">
             Peta Cakupan & Availability Wilayah
           </h1>
           <p className="text-sm text-[#64756D] mt-1">
-            Visualisasi kotak per kota — merah perlu penetrasi, hijau sudah kuat, biru melebihi data resmi
+            Visualisasi peta 3D & kotak per kota — merah perlu penetrasi, hijau sudah kuat, biru melebihi data resmi
           </p>
         </div>
 
-        {/* Interactive Legend/Filter Controls */}
         <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-[#E2E8E5] rounded-lg">
           {[
             { id: 'all', label: `Semua (${stats.totalKota})` },
@@ -136,9 +153,7 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
               type="button"
               onClick={() => setFilter(btn.id as CoverageFilter)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                filter === btn.id
-                  ? 'bg-[#14261E] text-white'
-                  : 'text-[#52655C] hover:text-[#14261E]'
+                filter === btn.id ? 'bg-[#14261E] text-white' : 'text-[#52655C] hover:text-[#14261E]'
               }`}
             >
               {btn.label}
@@ -148,30 +163,49 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
       </div>
 
       {/* 3D Extruded Indonesia Distribution Map */}
-      <IndonesiaMap3D
-        cities={metrics.cities}
-        unit={unit}
-        selectedProvince={selectedProv}
-        onSelectProvince={setSelectedProv}
-      />
+      <div className="report-reveal" style={{ ['--reveal-delay' as string]: '80ms' }}>
+        <IndonesiaMap3D
+          cities={metrics.cities}
+          unit={unit}
+          selectedProvince={selectedProv}
+          onSelectProvince={setSelectedProv}
+        />
+      </div>
 
-      {/* Summary Strip */}
+      {/* Animated Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-[#E2E8E5] p-4">
+        <div className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4">
           <p className="text-xs text-[#64756D]">Kota / Kabupaten</p>
-          <p className="font-num text-2xl font-bold text-[#14261E] mt-1">{stats.totalKota}</p>
+          <p className="font-num text-2xl font-bold text-[#14261E] mt-1">
+            <AnimatedNumber value={stats.totalKota} />
+          </p>
         </div>
-        <div className="bg-white rounded-xl border border-[#E2E8E5] p-4">
+        <div
+          className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4"
+          style={{ ['--reveal-delay' as string]: '60ms' }}
+        >
           <p className="text-xs text-[#0F766E] font-medium">Penetrasi Kuat (≥65%)</p>
-          <p className="font-num text-2xl font-bold text-[#0F766E] mt-1">{stats.high}</p>
+          <p className="font-num text-2xl font-bold text-[#0F766E] mt-1">
+            <AnimatedNumber value={stats.high} />
+          </p>
         </div>
-        <div className="bg-white rounded-xl border border-[#E2E8E5] p-4">
+        <div
+          className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4"
+          style={{ ['--reveal-delay' as string]: '120ms' }}
+        >
           <p className="text-xs text-[#DC2626] font-medium">Perlu Garapan (&lt;30%)</p>
-          <p className="font-num text-2xl font-bold text-[#DC2626] mt-1">{stats.low}</p>
+          <p className="font-num text-2xl font-bold text-[#DC2626] mt-1">
+            <AnimatedNumber value={stats.low} />
+          </p>
         </div>
-        <div className="bg-white rounded-xl border border-[#E2E8E5] p-4">
+        <div
+          className="report-reveal report-card-3d bg-white rounded-xl border border-[#E2E8E5] p-4"
+          style={{ ['--reveal-delay' as string]: '180ms' }}
+        >
           <p className="text-xs text-[#1D4ED8] font-medium">Melebihi Outlet Resmi</p>
-          <p className="font-num text-2xl font-bold text-[#1D4ED8] mt-1">{stats.anomaly}</p>
+          <p className="font-num text-2xl font-bold text-[#1D4ED8] mt-1">
+            <AnimatedNumber value={stats.anomaly} />
+          </p>
         </div>
       </div>
 
@@ -196,8 +230,95 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
         </div>
       )}
 
+      {/* Top 10 Volume Cities: 3D Skyline vs 2D Horizontal Bar */}
+      <div className="report-reveal space-y-3" style={{ ['--reveal-delay' as string]: '180ms' }}>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#14261E]">
+              Top 10 Kota Penyumbang Volume ({suffix})
+            </h2>
+            <p className="text-xs text-[#64756D]">
+              Distribusi konsentrasi penjualan tertinggi — kota nomor 1 disorot emas
+            </p>
+          </div>
+          <div className="flex items-center gap-0.5 p-1 bg-white border border-[#E2E8E5] rounded-lg">
+            <button
+              type="button"
+              onClick={() => setCityChartView('3d')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                cityChartView === '3d' ? 'bg-[#0F766E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5" /> Skyline 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => setCityChartView('2d')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                cityChartView === '2d' ? 'bg-[#14261E] text-white' : 'text-[#64756D] hover:text-[#14261E]'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" /> 2D
+            </button>
+          </div>
+        </div>
+
+        {cityChartView === '3d' ? (
+          <ThreeBarChart3D
+            data={threeCityData}
+            series={[{ key: 'volume', label: `Volume (${suffix})`, color: '#14B8A6' }]}
+            mode="grouped"
+            unitLabel={suffix}
+            isDecimal={unit === 'karton'}
+            height={340}
+          />
+        ) : (
+          <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6">
+            <div className="h-[280px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={topVolumeCities} layout="vertical" margin={{ top: 0, right: 20, left: 20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" horizontal={false} />
+                  <XAxis
+                    type="number"
+                    tick={{ fontSize: 11, fill: '#64756D' }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => fmtCompact(v)}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="fullKota"
+                    width={100}
+                    tick={{ fontSize: 11, fill: '#14261E', fontWeight: 500 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    formatter={(v: unknown) => [
+                      `${unit === 'karton' ? fmtDec(Number(v), 2) : fmtInt(Number(v))} ${suffix}`,
+                      'Volume',
+                    ]}
+                    contentStyle={{
+                      backgroundColor: '#14261E',
+                      border: 'none',
+                      borderRadius: '8px',
+                      color: '#FFFFFF',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Bar dataKey="value" fill="#0F766E" radius={[0, 6, 6, 0]} barSize={18} animationDuration={760} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Infographic City Tile Map (NO TABLE!) */}
-      <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6">
+      <div
+        className="report-reveal bg-white rounded-2xl border border-[#E2E8E5] p-6"
+        style={{ ['--reveal-delay' as string]: '220ms' }}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
           <h2 className="font-display text-lg font-bold text-[#14261E]">
             Grid Cakupan & Availability Produk per Kota
@@ -212,13 +333,13 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-          {filteredCities.map((c) => {
+          {filteredCities.map((c, idx) => {
             const tile = getTileStyle(c.coveragePct);
             const barWidth = c.coveragePct === null ? 100 : Math.min(100, Math.max(4, c.coveragePct));
             return (
               <div
                 key={`${c.pduId}-${c.provinsi}-${c.kota}`}
-                className={`rounded-xl border p-4 ${tile.bg} ${tile.border} flex flex-col justify-between gap-3`}
+                className={`report-card-3d rounded-xl border p-4 ${tile.bg} ${tile.border} flex flex-col justify-between gap-3`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -233,7 +354,6 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
                   </div>
                 </div>
 
-                {/* Progress bar */}
                 <div>
                   <div className="flex items-center justify-between text-[11px] text-[#334155] mb-1">
                     <span className="font-num font-semibold">
@@ -246,7 +366,7 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
                   </div>
                   <div className="h-1.5 rounded-full bg-white/80 overflow-hidden">
                     <div
-                      className="h-full rounded-full transition-all"
+                      className="report-bar-grow h-full rounded-full"
                       style={{
                         width: `${barWidth}%`,
                         backgroundColor:
@@ -259,12 +379,12 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
                             : c.coveragePct >= 30
                             ? '#D97706'
                             : '#DC2626',
+                        ['--reveal-delay' as string]: `${Math.min(480, 120 + idx * 25)}ms`,
                       }}
                     />
                   </div>
                 </div>
 
-                {/* 3-SKU Availability Heatmap Micro-blocks */}
                 <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-black/5">
                   <div className={`rounded-md py-1 px-1.5 text-center ${getAvailColor(c.ksdPct)}`}>
                     <p className="text-[9px] font-semibold opacity-80">KSD</p>
@@ -298,52 +418,6 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
             </span>
           </div>
         )}
-      </div>
-
-      {/* Top 10 Volume Cities Horizontal Bar */}
-      <div className="bg-white rounded-2xl border border-[#E2E8E5] p-6">
-        <h2 className="font-display text-lg font-bold text-[#14261E] mb-1">
-          Top 10 Kota Penyumbang Volume ({suffix})
-        </h2>
-        <p className="text-xs text-[#64756D] mb-4">
-          Distribusi konsentrasi penjualan tertinggi
-        </p>
-        <div className="h-[280px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={topVolumeCities} layout="vertical" margin={{ top: 0, right: 20, left: 20, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" horizontal={false} />
-              <XAxis
-                type="number"
-                tick={{ fontSize: 11, fill: '#64756D' }}
-                axisLine={false}
-                tickLine={false}
-                tickFormatter={(v) => fmtCompact(v)}
-              />
-              <YAxis
-                type="category"
-                dataKey="fullKota"
-                width={100}
-                tick={{ fontSize: 11, fill: '#14261E', fontWeight: 500 }}
-                axisLine={false}
-                tickLine={false}
-              />
-              <Tooltip
-                formatter={(v: unknown) => [
-                  `${unit === 'karton' ? fmtDec(Number(v), 2) : fmtInt(Number(v))} ${suffix}`,
-                  'Volume',
-                ]}
-                contentStyle={{
-                  backgroundColor: '#14261E',
-                  border: 'none',
-                  borderRadius: '8px',
-                  color: '#FFFFFF',
-                  fontSize: '12px',
-                }}
-              />
-              <Bar dataKey="value" fill="#0F766E" radius={[0, 6, 6, 0]} barSize={18} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
       </div>
     </div>
   );
