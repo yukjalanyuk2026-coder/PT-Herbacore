@@ -1,4 +1,12 @@
-import { BackupEnvelope, PduDataset, PduId, ProductAliasRule, UnitOverrideRule } from '../types/data';
+import {
+  BackupEnvelope,
+  MasterOutletStore,
+  MasterProductUnitStore,
+  PduDataset,
+  PduId,
+  ProductAliasRule,
+  UnitOverrideRule,
+} from '../types/data';
 
 const DB_NAME = 'herbacore_regional_pulse_v1';
 const DB_VERSION = 1;
@@ -129,10 +137,76 @@ export async function loadProductAliases(): Promise<ProductAliasRule[]> {
   }
 }
 
+export async function saveMasterOutlets(store: MasterOutletStore | null): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_RULES, 'readwrite');
+      if (store) {
+        tx.objectStore(STORE_RULES).put(store, 'master_outlets');
+      } else {
+        tx.objectStore(STORE_RULES).delete('master_outlets');
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function loadMasterOutlets(): Promise<MasterOutletStore | null> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_RULES, 'readonly');
+      const req = tx.objectStore(STORE_RULES).get('master_outlets');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMasterProductUnits(store: MasterProductUnitStore | null): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_RULES, 'readwrite');
+      if (store) {
+        tx.objectStore(STORE_RULES).put(store, 'master_product_units');
+      } else {
+        tx.objectStore(STORE_RULES).delete('master_product_units');
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function loadMasterProductUnits(): Promise<MasterProductUnitStore | null> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_RULES, 'readonly');
+      const req = tx.objectStore(STORE_RULES).get('master_product_units');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
 export function exportBackupJson(
   datasets: Record<PduId, PduDataset>,
   unitRules: UnitOverrideRule[],
-  productAliases: ProductAliasRule[]
+  productAliases: ProductAliasRule[],
+  masterOutlets?: MasterOutletStore | null,
+  masterProductUnits?: MasterProductUnitStore | null
 ): void {
   const envelope: BackupEnvelope = {
     app: 'herbacore-regional-pulse',
@@ -141,6 +215,8 @@ export function exportBackupJson(
     datasets,
     unitRules,
     productAliases,
+    masterOutlets: masterOutlets || null,
+    masterProductUnits: masterProductUnits || null,
   };
   const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -172,6 +248,8 @@ export async function parseBackupJsonFile(file: File): Promise<BackupEnvelope> {
     datasets: parsed.datasets as Record<PduId, PduDataset>,
     unitRules: Array.isArray(parsed.unitRules) ? parsed.unitRules : [],
     productAliases: Array.isArray(parsed.productAliases) ? parsed.productAliases : [],
+    masterOutlets: parsed.masterOutlets || null,
+    masterProductUnits: parsed.masterProductUnits || null,
   };
 }
 

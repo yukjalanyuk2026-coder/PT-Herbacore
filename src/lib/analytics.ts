@@ -69,6 +69,7 @@ export interface CombinedViewMetrics {
   totalStockOctPcs: number;
   totalStockOctKarton: number;
   stockDeltaPct: number | null;
+  stockDeltaPctKarton: number | null;
   monthly: MonthlySummaryRow[];
   allMonthly: MonthlySummaryRow[];
   availableYears: number[];
@@ -103,6 +104,7 @@ export interface CombinedViewMetrics {
     novPcs: number;
     novKarton: number;
     deltaPct: number | null;
+    deltaPctKarton: number | null;
     bySkuPcs: Record<string, number>;
     bySkuKarton: Record<string, number>;
   }[];
@@ -337,6 +339,8 @@ export function computeCombinedMetrics(
       novPcs: Math.round(novPcs),
       novKarton,
       deltaPct: octPcs > 0 ? Number((((novPcs - octPcs) / octPcs) * 100).toFixed(1)) : null,
+      deltaPctKarton:
+        octKarton > 0 ? Number((((novKarton - octKarton) / octKarton) * 100).toFixed(1)) : null,
       bySkuPcs,
       bySkuKarton,
     };
@@ -345,6 +349,10 @@ export function computeCombinedMetrics(
   const stockDeltaPct =
     totalStockOctPcs > 0
       ? Number((((totalStockNovPcs - totalStockOctPcs) / totalStockOctPcs) * 100).toFixed(1))
+      : null;
+  const stockDeltaPctKarton =
+    totalStockOctKarton > 0
+      ? Number((((totalStockNovKarton - totalStockOctKarton) / totalStockOctKarton) * 100).toFixed(1))
       : null;
 
   // Product mix merge
@@ -489,6 +497,7 @@ export function computeCombinedMetrics(
     totalStockOctPcs: Math.round(totalStockOctPcs),
     totalStockOctKarton: Number(totalStockOctKarton.toFixed(2)),
     stockDeltaPct,
+    stockDeltaPctKarton,
     monthly,
     allMonthly,
     availableYears,

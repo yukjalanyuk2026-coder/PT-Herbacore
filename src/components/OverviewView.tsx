@@ -12,6 +12,7 @@ import {
   CartesianGrid,
   Cell,
   BarChart,
+  LabelList,
 } from 'recharts';
 import {
   ArrowRight,
@@ -232,7 +233,7 @@ export default function OverviewView({
     pduId: s.pduId,
     oct: unit === 'karton' ? s.octKarton : s.octPcs,
     nov: unit === 'karton' ? s.novKarton : s.novPcs,
-    deltaPct: s.deltaPct,
+    deltaPct: unit === 'karton' ? s.deltaPctKarton : s.deltaPct,
     color: s.color,
   }));
 
@@ -391,21 +392,26 @@ export default function OverviewView({
                 <span className="ml-1.5 text-sm font-medium text-emerald-200/80">{suffix}</span>
               </p>
               <div className="mt-1 flex items-center gap-1 text-xs font-num">
-                {metrics.stockDeltaPct !== null ? (
-                  <>
-                    {metrics.stockDeltaPct >= 0 ? (
-                      <ArrowUpRight className="w-3.5 h-3.5 text-emerald-300" />
-                    ) : (
-                      <ArrowDownRight className="w-3.5 h-3.5 text-amber-300" />
-                    )}
-                    <span className={metrics.stockDeltaPct >= 0 ? 'text-emerald-200' : 'text-amber-200'}>
-                      {metrics.stockDeltaPct >= 0 ? '+' : ''}
-                      {fmtDec(metrics.stockDeltaPct, 1)}% vs bulan lalu
-                    </span>
-                  </>
-                ) : (
-                  <span className="text-emerald-100/60">Stok terkonversi</span>
-                )}
+                {(() => {
+                  const activeDelta =
+                    unit === 'karton' ? metrics.stockDeltaPctKarton : metrics.stockDeltaPct;
+                  if (activeDelta === null) {
+                    return <span className="text-emerald-100/60">Stok terkonversi</span>;
+                  }
+                  return (
+                    <>
+                      {activeDelta >= 0 ? (
+                        <ArrowUpRight className="w-3.5 h-3.5 text-emerald-300" />
+                      ) : (
+                        <ArrowDownRight className="w-3.5 h-3.5 text-amber-300" />
+                      )}
+                      <span className={activeDelta >= 0 ? 'text-emerald-200' : 'text-amber-200'}>
+                        {activeDelta >= 0 ? '+' : ''}
+                        {fmtDec(activeDelta, 1)}% vs bulan lalu ({suffix})
+                      </span>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -465,7 +471,7 @@ export default function OverviewView({
 
               <div className="mt-4 pt-3 border-t border-divider grid grid-cols-2 gap-2">
                 <div>
-                  <p className="text-[10px] text-ink-muted">Realisasi</p>
+                  <p className="text-[10px] text-ink-muted">Realisasi ({suffix})</p>
                   <p className="stat-val-3d font-num text-sm font-bold text-ink">
                     {d.hasSalesData ? (
                       <AnimatedNumber
@@ -478,7 +484,7 @@ export default function OverviewView({
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-[10px] text-ink-muted">Stok Akhir</p>
+                  <p className="text-[10px] text-ink-muted">Stok Akhir ({suffix})</p>
                   <p className="stat-val-3d font-num text-sm font-bold text-accent-text">
                     <AnimatedNumber
                       value={unit === 'karton' ? novKtn : novPcs}
@@ -530,7 +536,7 @@ export default function OverviewView({
               {(
                 [
                   { id: 'volume', label: 'Volume & MoM' },
-                  { id: 'kategori', label: 'Kategori Herbal' },
+                  { id: 'kategori', label: 'Kategori Produk' },
                   { id: 'outlet', label: 'Outlet' },
                 ] as const
               ).map((tab) => (
@@ -669,17 +675,19 @@ export default function OverviewView({
             </button>
           </div>
         ) : trendView === '3d' ? (
-          <InteractiveColumn3D
-            data={trend3DConfig.data}
-            series={trend3DConfig.series}
-            mode={trend3DConfig.mode}
-            unitLabel={trend3DConfig.unitText}
-            isDecimal={trend3DConfig.isDec}
-            height={280}
-            subtitle="Klik batang 3D untuk mengangkat & membaca detail per bulan"
-          />
+          <div data-chart-stage="true">
+            <InteractiveColumn3D
+              data={trend3DConfig.data}
+              series={trend3DConfig.series}
+              mode={trend3DConfig.mode}
+              unitLabel={trend3DConfig.unitText}
+              isDecimal={trend3DConfig.isDec}
+              height={280}
+              subtitle="Klik batang 3D untuk mengangkat & membaca detail per bulan"
+            />
+          </div>
         ) : (
-          <div className="h-[310px] w-full">
+          <div data-chart-stage="true" className="h-[310px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               {chartMode === 'volume' ? (
                 <ComposedChart data={comparisonData} margin={{ top: 10, right: 12, left: -8, bottom: 0 }}>
@@ -812,21 +820,50 @@ export default function OverviewView({
                   <Line type="monotone" dataKey="salepVelpo" stroke="#0284C7" strokeWidth={2.5} dot={{ r: 3.5 }} animationDuration={1050} />
                 </LineChart>
               ) : (
-                <BarChart data={comparisonData} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
+                <BarChart data={comparisonData} margin={{ top: 22, right: 12, left: -12, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" vertical={false} />
                   <XAxis dataKey="bulan" tick={{ fontSize: 12, fill: '#52655C' }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fontSize: 11, fill: '#64756D' }} axisLine={false} tickLine={false} />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#14261E',
-                      border: 'none',
-                      borderRadius: '10px',
-                      color: '#FFFFFF',
-                      fontSize: '12px',
+                    content={({ active, payload, label }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const orderVal = Number(
+                        payload.find((p) => p.dataKey === 'outletOrder')?.value ?? 0
+                      );
+                      const newVal = Number(
+                        payload.find((p) => p.dataKey === 'newOutlet')?.value ?? 0
+                      );
+                      return (
+                        <div className="rounded-xl bg-[#14261E] px-3.5 py-2.5 text-xs shadow-lg space-y-1">
+                          <p className="font-semibold text-[#94A89E]">{label}</p>
+                          <p className="flex items-center justify-between gap-4 font-num text-[#93C5FD] font-semibold">
+                            <span>Outlet Order</span>
+                            <span>{fmtInt(orderVal)}</span>
+                          </p>
+                          <p className="flex items-center justify-between gap-4 font-num text-[#34D399] font-semibold">
+                            <span>Outlet Baru</span>
+                            <span>{fmtInt(newVal)}</span>
+                          </p>
+                        </div>
+                      );
                     }}
                   />
-                  <Bar dataKey="outletOrder" name="Outlet Order" fill="#14261E" radius={[5, 5, 0, 0]} barSize={22} animationDuration={680} />
-                  <Bar dataKey="newOutlet" name="Outlet Baru" fill="#0F766E" radius={[5, 5, 0, 0]} barSize={22} animationDuration={820} />
+                  <Bar dataKey="outletOrder" name="Outlet Order" fill="#14261E" radius={[5, 5, 0, 0]} barSize={24} animationDuration={680}>
+                    <LabelList
+                      dataKey="outletOrder"
+                      position="top"
+                      formatter={(v: unknown) => fmtInt(Number(v))}
+                      style={{ fontSize: '10px', fontWeight: 700, fill: '#14261E' }}
+                    />
+                  </Bar>
+                  <Bar dataKey="newOutlet" name="Outlet Baru" fill="#0F766E" radius={[5, 5, 0, 0]} barSize={24} animationDuration={820}>
+                    <LabelList
+                      dataKey="newOutlet"
+                      position="top"
+                      formatter={(v: unknown) => fmtInt(Number(v))}
+                      style={{ fontSize: '10px', fontWeight: 700, fill: '#0F766E' }}
+                    />
+                  </Bar>
                 </BarChart>
               )}
             </ResponsiveContainer>
@@ -879,10 +916,10 @@ export default function OverviewView({
         >
           <div>
             <h2 className="font-display text-lg font-bold text-ink">
-              Status Cakupan Outlet 3D
+              Status Cakupan Outlet
             </h2>
             <p className="text-xs text-ink-muted mt-0.5">
-              Arahkan kursor untuk mengangkat irisan donat 3D
+              Proporsi outlet aktif, dormant, dan belum pernah order dari master resmi
             </p>
           </div>
 
@@ -1044,9 +1081,6 @@ export default function OverviewView({
             <h2 className="font-display text-lg font-bold text-ink">
               Radar Prioritas Tindak Lanjut
             </h2>
-            <p className="text-xs text-ink-muted">
-              Sinyal cepat tanpa membaca tabel
-            </p>
           </div>
           <button
             type="button"

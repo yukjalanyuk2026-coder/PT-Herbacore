@@ -305,15 +305,17 @@ export default function CoverageView({ metrics, unit, onOpenUpload }: CoverageVi
         </div>
 
         {cityChartView === '3d' ? (
-          <InteractiveColumn3D
-            data={threeCityData}
-            series={[{ key: 'volume', label: `Volume (${suffix})`, color: '#0F766E' }]}
-            mode="grouped"
-            unitLabel={suffix}
-            isDecimal={unit === 'karton'}
-            height={270}
-            subtitle="Klik gedung kota 3D untuk melihat porsi volume, cakupan & repeat order"
-          />
+          <div data-chart-stage="true">
+            <InteractiveColumn3D
+              data={threeCityData}
+              series={[{ key: 'volume', label: `Volume (${suffix})`, color: '#0F766E' }]}
+              mode="grouped"
+              unitLabel={suffix}
+              isDecimal={unit === 'karton'}
+              height={270}
+              subtitle="Klik gedung kota 3D untuk melihat porsi volume, cakupan & repeat order"
+            />
+          </div>
         ) : (
           <div className="bg-surface rounded-2xl border border-hairline p-6">
             <div className="h-[280px] w-full">

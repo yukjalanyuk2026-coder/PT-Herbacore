@@ -171,7 +171,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
           {/* Herbal Category Segmented Filter */}
           <div
             role="group"
-            aria-label="Filter kategori herbal unggulan"
+            aria-label="Filter kategori produk unggulan"
             className="flex flex-wrap items-center gap-1 p-1 bg-surface border border-hairline rounded-xl max-w-full"
           >
             {HERBAL_CATEGORIES.map((cat) => {
@@ -525,7 +525,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
         </div>
         <p className="text-xs text-ink-muted mb-5">
           Acuan resmi konversi isi karton & posisi stok/penjualan gabungan
-          {groupByCategory && selectedCategory === 'all' ? ' · dikelompokkan berdasarkan kategori herbal' : ''}
+          {groupByCategory && selectedCategory === 'all' ? ' · dikelompokkan berdasarkan kategori produk' : ''}
         </p>
 
         {filteredProducts.length === 0 ? (

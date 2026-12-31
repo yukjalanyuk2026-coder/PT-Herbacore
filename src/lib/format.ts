@@ -83,16 +83,16 @@ export function normalizeMonth(raw: string): { bulanNo: number; bulan: string } 
   const s = (raw || '').toUpperCase().trim();
   if (!s) return null;
   if (s.includes('JAN')) return { bulanNo: 1, bulan: 'JANUARI' };
-  if (s.includes('FEB')) return { bulanNo: 2, bulan: 'FEBRUARI' };
+  if (s.includes('FEB') || s.includes('PEB')) return { bulanNo: 2, bulan: 'FEBRUARI' };
   if (s.includes('MAR')) return { bulanNo: 3, bulan: 'MARET' };
   if (s.includes('APR')) return { bulanNo: 4, bulan: 'APRIL' };
   if (s.includes('MEI') || s.includes('MAY')) return { bulanNo: 5, bulan: 'MEI' };
   if (s.includes('JUN')) return { bulanNo: 6, bulan: 'JUNI' };
   if (s.includes('JUL')) return { bulanNo: 7, bulan: 'JULI' };
-  if (s.includes('AGU') || s.includes('AUG')) return { bulanNo: 8, bulan: 'AGUSTUS' };
+  if (s.includes('AGU') || s.includes('AUG') || s.includes('AGT')) return { bulanNo: 8, bulan: 'AGUSTUS' };
   if (s.includes('SEP')) return { bulanNo: 9, bulan: 'SEPTEMBER' };
   if (s.includes('OKT') || s.includes('OCT')) return { bulanNo: 10, bulan: 'OKTOBER' };
-  if (s.includes('NOV')) return { bulanNo: 11, bulan: 'NOVEMBER' };
+  if (s.includes('NOV') || s.includes('NOP')) return { bulanNo: 11, bulan: 'NOVEMBER' };
   if (s.includes('DES') || s.includes('DEC')) return { bulanNo: 12, bulan: 'DESEMBER' };
   return null;
 }

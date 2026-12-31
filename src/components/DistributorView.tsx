@@ -1,20 +1,12 @@
 import { useMemo, useState } from 'react';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-} from 'recharts';
-import { Upload, CheckCircle2, Clock, Box, BarChart3, ArrowUpRight, ArrowDownRight } from 'lucide-react';
+import { Upload, CheckCircle2, Clock, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 import { DisplayUnit, PduDataset, PduId } from '../types/data';
 import { PDU_PROFILES, PRODUCT_MAP } from '../data/masterData';
 import { fmtCompact, fmtDec, fmtInt, fmtPct, unitSuffix } from '../lib/format';
 import { AnimatedNumber } from './Chart3DVisuals';
 import InteractiveColumn3D, { Column3DDatum, Column3DSeries } from './InteractiveColumn3D';
 import TargetAchievementPanel from './TargetAchievementPanel';
+import SellingInVsRealisasiChart from './SellingInVsRealisasiChart';
 
 type CompareMode = 'volume' | 'stock-mom' | 'sku-stack' | 'outlet';
 
@@ -42,7 +34,6 @@ export default function DistributorView({
   onSelectPdu,
   onOpenUpload,
 }: DistributorViewProps) {
-  const [chartView, setChartView] = useState<'3d' | '2d'>('3d');
   const [compareMode, setCompareMode] = useState<CompareMode>('volume');
   const suffix = unitSuffix(unit);
 
@@ -85,7 +76,13 @@ export default function DistributorView({
       const totalPrevPcs = prevStock.reduce((a, b) => a + b.qtyPcs, 0);
       const totalPrevKtn = prevStock.reduce((a, b) => a + b.karton, 0);
       const stockDeltaPct =
-        totalPrevPcs > 0 ? ((totalLatestPcs - totalPrevPcs) / totalPrevPcs) * 100 : null;
+        unit === 'karton'
+          ? totalPrevKtn > 0
+            ? ((totalLatestKtn - totalPrevKtn) / totalPrevKtn) * 100
+            : null
+          : totalPrevPcs > 0
+          ? ((totalLatestPcs - totalPrevPcs) / totalPrevPcs) * 100
+          : null;
 
       const byCat = {
         kapsida: 0,
@@ -204,7 +201,7 @@ export default function DistributorView({
 
     if (compareMode === 'sku-stack') {
       return {
-        title: `Komposisi Stok per Seri Herbal di 5 PDU (${suffix})`,
+        title: `Komposisi Stok per Kategori Produk di 5 PDU (${suffix})`,
         subtitle: 'Klik menara batang 3D untuk membandingkan kedalaman produk tiap distributor',
         unitLabel: suffix,
         isDecimal: unit === 'karton',
@@ -326,29 +323,8 @@ export default function DistributorView({
             Rapor 5 Distributor (PDU)
           </h1>
           <p className="text-sm text-ink-muted mt-1">
-            Visualisasi grafik batang 3D interaktif perbandingan volume, pergerakan stok, komposisi SKU, dan cakupan 5 PDU
+            Perbandingan volume, pergerakan stok, komposisi SKU, dan cakupan 5 PDU
           </p>
-        </div>
-
-        <div className="flex items-center gap-0.5 p-1 bg-surface border border-hairline rounded-xl">
-          <button
-            type="button"
-            onClick={() => setChartView('3d')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              chartView === '3d' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5" /> Grafik 3D
-          </button>
-          <button
-            type="button"
-            onClick={() => setChartView('2d')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              chartView === '2d' ? 'bg-hero text-white' : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" /> Grafik 2D
-          </button>
         </div>
       </div>
 
@@ -432,6 +408,14 @@ export default function DistributorView({
         selectedMonth={selectedMonth}
       />
 
+      {/* Interactive Monthly Line Chart: Selling-In vs Realisasi */}
+      <SellingInVsRealisasiChart
+        datasets={datasets}
+        unit={unit}
+        selectedYear={selectedYear}
+        selectedMonth={selectedMonth}
+      />
+
       {/* Mode Switcher + Interactive 3D / 2D Comparison Bar Chart */}
       <div className="report-reveal space-y-3" style={{ ['--reveal-delay' as string]: '90ms' }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -456,7 +440,7 @@ export default function DistributorView({
           </span>
         </div>
 
-        {chartView === '3d' ? (
+        <div data-chart-stage="true">
           <InteractiveColumn3D
             key={`${compareMode}-${unit}`}
             data={chartConfig.threeData}
@@ -468,62 +452,7 @@ export default function DistributorView({
             title={chartConfig.title}
             subtitle={chartConfig.subtitle}
           />
-        ) : (
-          <div className="bg-surface rounded-2xl border border-hairline p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h2 className="font-display text-base font-bold text-ink">
-                {chartConfig.title}
-              </h2>
-              <div className="flex flex-wrap items-center gap-4 text-xs text-ink-soft">
-                {chartConfig.series.map((ser) => (
-                  <span key={ser.key} className="inline-flex items-center gap-1.5">
-                    <span
-                      className="w-2.5 h-2.5 rounded-sm"
-                      style={{ backgroundColor: ser.color }}
-                    />
-                    {ser.label}
-                  </span>
-                ))}
-              </div>
-            </div>
-            <div className="h-[280px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartConfig.twoData} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" vertical={false} />
-                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#52655C' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: '#64756D' }} axisLine={false} tickLine={false} tickFormatter={(v) => fmtCompact(v)} />
-                  <Tooltip
-                    formatter={(v: unknown, name: unknown) => {
-                      const label = chartConfig.series.find((s) => s.key === String(name))?.label || String(name);
-                      return [
-                        `${chartConfig.isDecimal ? fmtDec(Number(v), 2) : fmtInt(Number(v))} ${chartConfig.unitLabel}`,
-                        label,
-                      ];
-                    }}
-                    contentStyle={{
-                      backgroundColor: '#14261E',
-                      border: 'none',
-                      borderRadius: '8px',
-                      color: '#FFFFFF',
-                      fontSize: '12px',
-                    }}
-                  />
-                  {chartConfig.series.map((ser) => (
-                    <Bar
-                      key={ser.key}
-                      dataKey={ser.key}
-                      stackId={chartConfig.mode === 'stacked' ? 'stack' : undefined}
-                      fill={ser.color}
-                      radius={chartConfig.mode === 'stacked' ? [0, 0, 0, 0] : [6, 6, 0, 0]}
-                      barSize={chartConfig.mode === 'stacked' ? 42 : 24}
-                      animationDuration={720}
-                    />
-                  ))}
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        )}
+        </div>
       </div>
 
       {/* 5 Executive Distributor Infographic Scorecards (No Table!) */}
@@ -574,7 +503,7 @@ export default function DistributorView({
                 {/* Key Metrics Grid */}
                 <div className="grid grid-cols-3 gap-3 mt-5 pt-4 border-t border-divider">
                   <div>
-                    <p className="text-[11px] text-ink-muted">Realisasi</p>
+                    <p className="text-[11px] text-ink-muted">Realisasi ({suffix})</p>
                     <p className="stat-val-3d font-num text-base font-bold text-ink mt-0.5">
                       {d.hasSalesData ? (
                         <AnimatedNumber
@@ -587,7 +516,7 @@ export default function DistributorView({
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-ink-muted">Stok Akhir</p>
+                    <p className="text-[11px] text-ink-muted">Stok Akhir ({suffix})</p>
                     <p className="stat-val-3d font-num text-base font-bold text-accent-text mt-0.5">
                       <AnimatedNumber
                         value={unit === 'karton' ? totalLatestKtn : totalLatestPcs}

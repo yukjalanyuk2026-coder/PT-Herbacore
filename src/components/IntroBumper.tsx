@@ -8,7 +8,7 @@ interface IntroBumperProps {
 }
 
 const BRAND_LETTERS = ['H', 'E', 'R', 'B', 'A', 'C', 'O', 'R', 'E'];
-const LOGO_SRC = '/assets/aistudio/images__2__bcd6864d.jpeg';
+const LOGO_SRC = '/assets/herbacore-logo-transparent.png';
 
 export default function IntroBumper({ onFinish }: IntroBumperProps) {
   const [exiting, setExiting] = useState(false);
@@ -56,13 +56,11 @@ export default function IntroBumper({ onFinish }: IntroBumperProps) {
       {/* Minimal Top Bar */}
       <div className="relative z-30 max-w-[1320px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="h-8 w-16 rounded-lg bg-white overflow-hidden flex items-center justify-center shadow-[0_0_20px_rgba(99,102,241,0.45)] shrink-0">
-            <img
-              src={LOGO_SRC}
-              alt="Logo PT Herbacore"
-              className="w-full h-full object-contain scale-[1.5]"
-            />
-          </div>
+          <img
+            src={LOGO_SRC}
+            alt="Logo PT Herbacore"
+            className="h-8 w-auto object-contain drop-shadow-[0_0_12px_rgba(165,180,252,0.5)] shrink-0"
+          />
           <span className="font-display text-xs sm:text-sm font-bold tracking-[0.18em] text-white/95 truncate">
             HERBACORE
           </span>
@@ -120,15 +118,15 @@ export default function IntroBumper({ onFinish }: IntroBumperProps) {
             })}
           </div>
 
-          {/* Official PT Herbacore Logo Crest (tight crop to remove excess square JPEG margin) */}
+          {/* Official PT Herbacore Transparent Logo Crest (no white box) */}
           <div
-            className="bumper-fade-up mt-9 sm:mt-11 w-[190px] sm:w-[230px] h-[72px] sm:h-[86px] rounded-2xl bg-white overflow-hidden flex items-center justify-center shadow-[0_0_55px_rgba(99,102,241,0.5),0_0_24px_rgba(16,185,129,0.3)]"
+            className="bumper-fade-up mt-8 sm:mt-10 flex items-center justify-center"
             style={{ animationDelay: '980ms' }}
           >
             <img
               src={LOGO_SRC}
               alt="PT Herbacore Official Logo"
-              className="w-full h-full object-cover object-center scale-[1.08]"
+              className="h-[72px] sm:h-[92px] w-auto object-contain drop-shadow-[0_0_26px_rgba(165,180,252,0.5)] drop-shadow-[0_0_12px_rgba(16,185,129,0.28)]"
             />
           </div>
 

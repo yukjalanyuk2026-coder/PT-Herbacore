@@ -653,3 +653,94 @@
   will-change: transform, opacity;
 }
 
+/* Smooth distribution chart transition when month or year filter changes */
+@keyframes chart-period-glide-a {
+  0% {
+    opacity: 0.72;
+    transform: translate3d(0, 6px, 0) scale(0.994);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes chart-period-glide-b {
+  0% {
+    opacity: 0.72;
+    transform: translate3d(0, 6px, 0) scale(0.994);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes period-strip-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.period-strip-enter {
+  animation: period-strip-enter 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.period-transition-a .recharts-responsive-container,
+.period-transition-a [data-chart-stage='true'] {
+  animation: chart-period-glide-a 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.period-transition-b .recharts-responsive-container,
+.period-transition-b [data-chart-stage='true'] {
+  animation: chart-period-glide-b 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.period-transition-a [data-chart-stage='true'] .recharts-responsive-container,
+.period-transition-b [data-chart-stage='true'] .recharts-responsive-container {
+  animation: none;
+}
+
+.recharts-bar-rectangle path,
+.recharts-bar-rectangle rect,
+.recharts-pie-sector path {
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    fill 0.34s ease,
+    opacity 0.3s ease;
+}
+
+.recharts-line-curve {
+  transition: stroke 0.3s ease, opacity 0.3s ease;
+}
+
+.recharts-dot {
+  transition: cx 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    cy 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    r 0.24s ease,
+    fill 0.24s ease;
+}
+
+.recharts-reference-line line {
+  transition: x1 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    x2 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    y1 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    y2 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.3s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .period-transition-a .recharts-responsive-container,
+  .period-transition-a [data-chart-stage='true'],
+  .period-transition-b .recharts-responsive-container,
+  .period-transition-b [data-chart-stage='true'],
+  .period-strip-enter {
+    animation: none;
+  }
+}

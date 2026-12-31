@@ -24,23 +24,41 @@ Gaya komunikasi:
 - Selalu dasarkan angka pada DATA DASHBOARD AKTIF yang diberikan. Jangan mengarang angka untuk distributor yang datanya belum diupload—sampaikan dengan jujur jika file Excel PDU tersebut belum lengkap (mis. baru stok saja).
 - Berikan insight strategis yang bernilai tinggi: konsentrasi risiko (kota/PBF besar), anomali cakupan (>100%), penurunan stok tajam antar bulan (Okt -> Nov), peluang reaktivasi dormant bernilai tinggi, performa salesman, serta rekomendasi aksi konkret (siapa, di kota mana, SKU apa).
 - Gunakan format ringkas yang nyaman dibaca di panel chat: poin pendek, angka tebal (**bold**), tanpa tabel markdown lebar dan tanpa paragraf panjang.
-- Jika pertanyaan di luar distribusi PT Herbacore (mis. strategi penjualan farmasi/herbal, nego distributor, konversi satuan, Excel), tetap bantu secara cerdas dan praktis.`;
+- Jika pertanyaan di luar distribusi PT Herbacore (mis. strategi penjualan farmasi/herbal, nego distributor, konversi satuan, Excel), tetap bantu secara cerdas dan praktis.
+- Jika user melampirkan gambar/screenshot dashboard, PDF, atau dokumen/Excel, baca isi angka dan teks yang terlihat di lampiran secara teliti, lalu jelaskan artinya dengan bahasa sederhana, sorot kejanggalan/selisih jika ada, dan beri langkah tindak lanjut konkret.`;
 
 interface ChatTurn {
   role: 'user' | 'assistant';
   text: string;
 }
 
+interface IncomingAttachment {
+  name?: unknown;
+  mimeType?: unknown;
+  data?: unknown;
+  textContent?: unknown;
+}
+
+const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const ALLOWED_DOC_MIMES = new Set(['application/pdf']);
+const MAX_ATTACHMENTS = 3;
+const MAX_BASE64_BYTES = 7 * 1024 * 1024; // ~5.2 MB binary
+
+type MultimodalContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mime_type: string; data: string }
+  | { type: 'document'; mime_type: string; data: string };
+
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 // Health check
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Server-side Gemini AI Assistant route
+// Server-side Gemini AI Assistant route (text + multimodal images/PDF/documents)
 app.post('/api/assistant', async (req: Request, res: Response) => {
   try {
     if (!process.env.GEMINI_API_KEY) {
@@ -55,6 +73,7 @@ app.post('/api/assistant', async (req: Request, res: Response) => {
       history?: unknown;
       context?: unknown;
       intelligenceLevel?: unknown;
+      attachments?: unknown;
     };
 
     const rawLevel = typeof body.intelligenceLevel === 'string' ? body.intelligenceLevel : 'seimbang';
@@ -78,9 +97,57 @@ app.post('/api/assistant', async (req: Request, res: Response) => {
     };
     const activeLevel = levelMap[rawLevel] || levelMap.seimbang;
 
-    const message = typeof body.message === 'string' ? body.message.trim() : '';
-    if (!message || message.length > 2000) {
-      res.status(400).json({ error: 'Pertanyaan harus berupa teks singkat (1–2.000 karakter).' });
+    const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
+    if (rawAttachments.length > MAX_ATTACHMENTS) {
+      res.status(400).json({ error: `Maksimal ${MAX_ATTACHMENTS} lampiran per pesan.` });
+      return;
+    }
+
+    const binaryBlocks: MultimodalContentBlock[] = [];
+    const textAttachmentNotes: string[] = [];
+
+    for (const raw of rawAttachments) {
+      if (!raw || typeof raw !== 'object') continue;
+      const item = raw as IncomingAttachment;
+      const name = typeof item.name === 'string' ? item.name.slice(0, 120) : 'lampiran';
+      const rawMime = typeof item.mimeType === 'string' ? item.mimeType.trim().toLowerCase() : '';
+      const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+
+      if (typeof item.data === 'string' && item.data.length > 0) {
+        const cleaned = item.data.includes(',') ? item.data.slice(item.data.indexOf(',') + 1).trim() : item.data.trim();
+        if (cleaned.length > MAX_BASE64_BYTES) {
+          res.status(400).json({ error: `Ukuran file "${name}" terlalu besar (maksimal ~5 MB).` });
+          return;
+        }
+        if (ALLOWED_IMAGE_MIMES.has(mime)) {
+          binaryBlocks.push({ type: 'image', mime_type: mime, data: cleaned });
+          textAttachmentNotes.push(`[Lampiran gambar: ${name}]`);
+        } else if (ALLOWED_DOC_MIMES.has(mime)) {
+          binaryBlocks.push({ type: 'document', mime_type: mime, data: cleaned });
+          textAttachmentNotes.push(`[Lampiran PDF: ${name}]`);
+        } else {
+          res.status(400).json({
+            error: `Format file "${name}" belum didukung. Gunakan PNG, JPG, WEBP, PDF, TXT, CSV, atau Excel.`,
+          });
+          return;
+        }
+      } else if (typeof item.textContent === 'string' && item.textContent.trim().length > 0) {
+        textAttachmentNotes.push(
+          `=== ISI DOKUMEN LAMPIRAN: ${name} ===\n${item.textContent.slice(0, 20000)}`
+        );
+      }
+    }
+
+    const hasAttachments = binaryBlocks.length > 0 || textAttachmentNotes.length > 0;
+    const rawMessage = typeof body.message === 'string' ? body.message.trim() : '';
+    const message =
+      rawMessage ||
+      (hasAttachments
+        ? 'Tolong jelaskan isi lampiran ini secara jelas dan ringkas dalam Bahasa Indonesia, termasuk jika ada selisih atau hal penting yang perlu dicek.'
+        : '');
+
+    if (!message || message.length > 4000) {
+      res.status(400).json({ error: 'Pertanyaan harus berupa teks singkat (1–4.000 karakter) atau lampirkan file.' });
       return;
     }
 
@@ -103,7 +170,6 @@ app.post('/api/assistant', async (req: Request, res: Response) => {
         text: item.text.slice(0, 3000),
       }));
 
-    // Build stateless multi-turn conversation payload with live dashboard briefing
     const historyLines = history
       .map((t) => `${t.role === 'user' ? 'User' : 'Herbi'}: ${t.text}`)
       .join('\n\n');
@@ -112,13 +178,22 @@ app.post('/api/assistant', async (req: Request, res: Response) => {
       `=== INSTRUKSI KEDALAMAN ANALISIS ===\n${activeLevel.directive}`,
       contextText ? `=== DATA DASHBOARD AKTIF ===\n${contextText}` : '',
       historyLines ? `=== RIWAYAT CHAT TERAKHIR ===\n${historyLines}` : '',
+      textAttachmentNotes.length > 0 ? textAttachmentNotes.join('\n\n') : '',
       `=== PERTANYAAN USER SAAT INI ===\n${message}`,
     ].filter(Boolean);
+
+    const inputPayload: string | MultimodalContentBlock[] =
+      binaryBlocks.length > 0
+        ? [
+            ...binaryBlocks,
+            { type: 'text', text: promptParts.join('\n\n') },
+          ]
+        : promptParts.join('\n\n');
 
     const interaction = await ai.interactions.create({
       model: 'gemini-helium',
       system_instruction: SYSTEM_INSTRUCTION,
-      input: promptParts.join('\n\n'),
+      input: inputPayload,
       generation_config: {
         thinking_level: activeLevel.thinking,
       },

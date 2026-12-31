@@ -1,6 +1,6 @@
 export type PduId = 'bina-mitra' | 'binaya' | 'bouty' | 'parama' | 'djs';
 
-export type NavTab = 'overview' | 'distributor' | 'wilayah' | 'stok' | 'outlet' | 'produk';
+export type NavTab = 'overview' | 'distributor' | 'wilayah' | 'stok' | 'outlet' | 'produk' | 'meta-ads';
 
 export type DisplayUnit = 'pcs' | 'karton';
 
@@ -213,6 +213,39 @@ export interface ProductAliasRule {
   kodeProduk: string;
 }
 
+export interface MasterOutletEntry {
+  pduId: PduId | 'all';
+  kota: string;
+  provinsi: string;
+  nama: string;
+  kodeOutlet?: string;
+  kanal?: string;
+}
+
+export interface MasterOutletStore {
+  locked: boolean;
+  fileName: string;
+  uploadedAt: string;
+  entries: MasterOutletEntry[];
+}
+
+export interface MasterProductUnitEntry {
+  kodeProduk: string;
+  namaProduk: string;
+  isiKarton: number;
+  satuan1: string;
+  satuan2: string;
+  satuan2Factor: number;
+  kategori?: string;
+}
+
+export interface MasterProductUnitStore {
+  locked: boolean;
+  fileName: string;
+  uploadedAt: string;
+  entries: MasterProductUnitEntry[];
+}
+
 export interface DetectedPeriodItem {
   tahun: number;
   bulanNo: number;
@@ -224,7 +257,7 @@ export interface UploadParseResult {
   fileName: string;
   detectedPdu: PduId | null;
   pduAutoMatched?: boolean;
-  fileKind: 'pdu-sales-stock' | 'selling-in' | 'master-resmi' | 'unknown';
+  fileKind: 'pdu-sales-stock' | 'selling-in' | 'master-resmi' | 'master-satuan' | 'unknown';
   sheetsFound: string[];
   salesRowsParsed: number;
   stockRowsParsed: number;
@@ -235,7 +268,9 @@ export interface UploadParseResult {
   transactions: StandardTransaction[];
   stock: StockRecord[];
   sellingIn?: SellingInMonthly[];
-  resmiOutlets?: { kota: string; provinsi: string; nama: string }[];
+  resmiOutlets?: MasterOutletEntry[];
+  masterProductUnits?: MasterProductUnitEntry[];
+  multiPduSellingIn?: boolean;
 }
 
 export interface BackupEnvelope {
@@ -245,4 +280,6 @@ export interface BackupEnvelope {
   datasets: Record<PduId, PduDataset>;
   unitRules: UnitOverrideRule[];
   productAliases: ProductAliasRule[];
+  masterOutlets?: MasterOutletStore | null;
+  masterProductUnits?: MasterProductUnitStore | null;
 }

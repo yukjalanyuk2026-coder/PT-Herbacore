@@ -4,13 +4,14 @@ import {
   BarChart,
   Bar,
   Cell,
+  LabelList,
   ReferenceLine,
   XAxis,
   YAxis,
   Tooltip,
   CartesianGrid,
 } from 'recharts';
-import { ArrowRight, Box, BarChart3, Check, RotateCcw, SlidersHorizontal, Target } from 'lucide-react';
+import { ArrowRight, Box, BarChart3, Check, RotateCcw, SlidersHorizontal, Target, Trophy } from 'lucide-react';
 import { PduDataset, PduId } from '../types/data';
 import { PDU_PROFILES } from '../data/masterData';
 import { fmtDec, fmtPct } from '../lib/format';
@@ -98,9 +99,22 @@ export default function TargetAchievementPanel({
     [datasets, targets, basis, selectedPdu, selectedYear, selectedMonth]
   );
 
+  const isSellingIn = basis === 'selling-in';
+
   const threeData: Column3DDatum[] = useMemo(
     () =>
-      summary.monthlySeries.map((pt) => {
+      summary.monthlySeries.map((pt): Column3DDatum => {
+        if (!isSellingIn) {
+          return {
+            label: pt.label,
+            fullLabel: pt.fullLabel,
+            highlight: selectedMonth === pt.bulanNo,
+            values: {
+              actual: pt.actualKtn,
+            },
+            insight: `Total penjualan keluar pada ${pt.fullLabel}: ${fmtDec(pt.actualKtn, 1)} Ktn.`,
+          };
+        }
         const hit = (pt.achievementPct ?? 0) >= 100;
         const near = (pt.achievementPct ?? 0) >= 75;
         return {
@@ -124,7 +138,7 @@ export default function TargetAchievementPanel({
               : `Kurang ${fmtDec(Math.abs(pt.gapKtn), 1)} Ktn dari target ${fmtDec(pt.targetKtn, 1)} Ktn pada ${pt.fullLabel}.`,
         };
       }),
-    [summary.monthlySeries, selectedMonth]
+    [summary.monthlySeries, selectedMonth, isSellingIn]
   );
 
   const handleSaveTargets = () => {
@@ -160,6 +174,8 @@ export default function TargetAchievementPanel({
       ? 'text-[#D97706] dark:text-[#FBBF24]'
       : 'text-[#DC2626] dark:text-[#F87171]';
 
+  const maxRankActual = Math.max(1, ...summary.rankedRows.map((r) => r.actualKtn));
+
   return (
     <section
       className="report-reveal bg-surface rounded-2xl border border-hairline p-5 sm:p-6"
@@ -169,9 +185,15 @@ export default function TargetAchievementPanel({
       <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <Target className="w-4 h-4 text-accent-text shrink-0" />
+            {isSellingIn ? (
+              <Target className="w-4 h-4 text-accent-text shrink-0" />
+            ) : (
+              <Trophy className="w-4 h-4 text-[#D97706] shrink-0" />
+            )}
             <h2 className="font-display text-lg sm:text-xl font-bold text-ink">
-              Target vs Pencapaian Distributor (Karton)
+              {isSellingIn
+                ? 'Target vs Pencapaian Distributor (Karton)'
+                : 'Aktual Penjualan Keluar Distributor (Karton)'}
             </h2>
             {savedNotice && (
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16A34A] dark:text-[#4ADE80]">
@@ -180,7 +202,9 @@ export default function TargetAchievementPanel({
             )}
           </div>
           <p className="text-xs text-ink-muted mt-0.5">
-            Target pengambilan bulanan per PDU (total {fmtDec(summary.totalMonthlyTargetKtn, 0)} Ktn/bln) · Sales berstatus SPR (kunjungan terpisah, tanpa target penjualan)
+            {isSellingIn
+              ? `Target pengambilan bulanan per PDU (total ${fmtDec(summary.totalMonthlyTargetKtn, 0)} Ktn/bln)`
+              : 'Rekap total penjualan keluar aktual hingga bulan laporan terakhir (tanpa target — target hanya berlaku pada Selling-In)'}
           </p>
         </div>
 
@@ -191,7 +215,7 @@ export default function TargetAchievementPanel({
               type="button"
               onClick={() => setBasis('selling-in')}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                basis === 'selling-in'
+                isSellingIn
                   ? 'bg-accent text-on-accent shadow-xs'
                   : 'text-ink-soft hover:text-ink'
               }`}
@@ -200,9 +224,12 @@ export default function TargetAchievementPanel({
             </button>
             <button
               type="button"
-              onClick={() => setBasis('realisasi')}
+              onClick={() => {
+                setBasis('realisasi');
+                setEditing(false);
+              }}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                basis === 'realisasi'
+                !isSellingIn
                   ? 'bg-hero text-white shadow-xs'
                   : 'text-ink-soft hover:text-ink'
               }`}
@@ -211,18 +238,20 @@ export default function TargetAchievementPanel({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setEditing((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-              editing
-                ? 'border-accent-border bg-accent-soft text-accent-text'
-                : 'border-hairline bg-surface-soft text-ink-soft hover:text-ink hover:border-accent-border'
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            Atur Target
-          </button>
+          {isSellingIn && (
+            <button
+              type="button"
+              onClick={() => setEditing((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                editing
+                  ? 'border-accent-border bg-accent-soft text-accent-text'
+                  : 'border-hairline bg-surface-soft text-ink-soft hover:text-ink hover:border-accent-border'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Atur Target
+            </button>
+          )}
 
           {compact && onNavigateToDistributor && (
             <button
@@ -236,8 +265,8 @@ export default function TargetAchievementPanel({
         </div>
       </div>
 
-      {/* Inline Editable Monthly Target Form */}
-      {editing && (
+      {/* Inline Editable Monthly Target Form (Selling-In only) */}
+      {isSellingIn && editing && (
         <div className="mt-4 rounded-xl border border-accent-border bg-accent-soft/40 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-bold text-ink">
@@ -304,183 +333,317 @@ export default function TargetAchievementPanel({
         </div>
       )}
 
-      {/* Top 3 Aggregate Target KPIs */}
-      <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 pb-5 border-b border-divider">
-        <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
-          <p className="text-[11px] text-ink-muted">
-            Target Periode Aktif ({summary.pdusWithBasisData}/{summary.pduRows.length} PDU berdata)
-          </p>
-          <p className="stat-val-3d font-num text-xl sm:text-2xl font-bold text-ink mt-1">
-            <AnimatedNumber value={summary.totalActiveTargetKtn} formatter={(v) => fmtDec(v, 1)} />
-            <span className="ml-1.5 text-xs font-medium text-ink-muted">Ktn</span>
-          </p>
-          <p className="text-[11px] text-ink-muted mt-0.5 font-num">
-            Standar penuh: {fmtDec(summary.totalMonthlyTargetKtn, 0)} Ktn/bulan
-          </p>
-        </div>
-
-        <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
-          <p className="text-[11px] text-ink-muted">
-            Aktual {basis === 'selling-in' ? 'Pengambilan (SI)' : 'Penjualan Keluar'}
-          </p>
-          <p className="stat-val-3d font-num text-xl sm:text-2xl font-bold text-accent-text mt-1">
-            <AnimatedNumber value={summary.totalActualKtn} formatter={(v) => fmtDec(v, 1)} />
-            <span className="ml-1.5 text-xs font-medium text-ink-muted">Ktn</span>
-          </p>
-          <p className="text-[11px] text-ink-muted mt-0.5 font-num">
-            {summary.totalActiveTargetKtn > 0
-              ? `Selisih ${summary.totalGapKtn >= 0 ? '+' : ''}${fmtDec(summary.totalGapKtn, 1)} Ktn`
-              : 'Menunggu data transaksi PDU'}
-          </p>
-        </div>
-
-        <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[11px] text-ink-muted">% Pencapaian (Achievement)</p>
-            <p className={`stat-val-3d font-num text-xl sm:text-2xl font-bold mt-1 ${overallColor}`}>
-              {summary.overallAchievementPct !== null ? (
-                <AnimatedNumber
-                  value={summary.overallAchievementPct}
-                  formatter={(v) => fmtPct(v, 1)}
-                />
-              ) : (
-                '—'
-              )}
+      {/* Top 3 KPIs: Target vs Pencapaian for Selling-In, Actual Summary + Top Distributor for Penjualan Keluar */}
+      {isSellingIn ? (
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 pb-5 border-b border-divider">
+          <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
+            <p className="text-[11px] text-ink-muted">
+              Target Periode Aktif ({summary.pdusWithBasisData}/{summary.pduRows.length} PDU berdata)
             </p>
-            <p className="text-[11px] text-ink-muted mt-0.5 truncate">
-              {summary.overallAchievementPct === null
-                ? 'Upload Excel untuk hitung capaian'
-                : summary.overallAchievementPct >= 100
-                ? 'Target periode sudah terlampaui'
-                : summary.overallAchievementPct >= 75
-                ? 'Mendekati target periode'
-                : 'Perlu akselerasi pengambilan'}
+            <p className="stat-val-3d font-num text-xl sm:text-2xl font-bold text-ink mt-1">
+              <AnimatedNumber value={summary.totalActiveTargetKtn} formatter={(v) => fmtDec(v, 1)} />
+              <span className="ml-1.5 text-xs font-medium text-ink-muted">Ktn</span>
+            </p>
+            <p className="text-[11px] text-ink-muted mt-0.5 font-num">
+              Standar penuh: {fmtDec(summary.totalMonthlyTargetKtn, 0)} Ktn/bulan
             </p>
           </div>
-          {/* Compact semi-circular SVG achievement gauge */}
-          <div className="shrink-0 w-[84px] h-[52px] flex items-end justify-center" aria-hidden="true">
-            <svg viewBox="0 0 100 58" className="w-full h-full overflow-visible">
-              <path
-                d="M 10 50 A 40 40 0 0 1 90 50"
-                fill="none"
-                stroke="var(--theme-surface-muted)"
-                strokeWidth="10"
-                strokeLinecap="round"
-              />
-              {summary.overallAchievementPct !== null && (
+
+          <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
+            <p className="text-[11px] text-ink-muted">Aktual Pengambilan (SI)</p>
+            <p className="stat-val-3d font-num text-xl sm:text-2xl font-bold text-accent-text mt-1">
+              <AnimatedNumber value={summary.totalActualKtn} formatter={(v) => fmtDec(v, 1)} />
+              <span className="ml-1.5 text-xs font-medium text-ink-muted">Ktn</span>
+            </p>
+            <p className="text-[11px] text-ink-muted mt-0.5 font-num">
+              {summary.totalActiveTargetKtn > 0
+                ? `Selisih ${summary.totalGapKtn >= 0 ? '+' : ''}${fmtDec(summary.totalGapKtn, 1)} Ktn`
+                : 'Upload file Excel Selling-In'}
+            </p>
+          </div>
+
+          <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] text-ink-muted">% Pencapaian (Achievement)</p>
+              <p className={`stat-val-3d font-num text-xl sm:text-2xl font-bold mt-1 ${overallColor}`}>
+                {summary.overallAchievementPct !== null ? (
+                  <AnimatedNumber
+                    value={summary.overallAchievementPct}
+                    formatter={(v) => fmtPct(v, 1)}
+                  />
+                ) : (
+                  '—'
+                )}
+              </p>
+              <p className="text-[11px] text-ink-muted mt-0.5 truncate">
+                {summary.overallAchievementPct === null
+                  ? 'Upload Excel SI untuk hitung capaian'
+                  : summary.overallAchievementPct >= 100
+                  ? 'Target periode sudah terlampaui'
+                  : summary.overallAchievementPct >= 75
+                  ? 'Mendekati target periode'
+                  : 'Perlu akselerasi pengambilan'}
+              </p>
+            </div>
+            <div className="shrink-0 w-[84px] h-[52px] flex items-end justify-center" aria-hidden="true">
+              <svg viewBox="0 0 100 58" className="w-full h-full overflow-visible">
                 <path
                   d="M 10 50 A 40 40 0 0 1 90 50"
                   fill="none"
-                  stroke={
-                    summary.overallAchievementPct >= 100
-                      ? '#16A34A'
-                      : summary.overallAchievementPct >= 75
-                      ? '#D97706'
-                      : '#DC2626'
-                  }
+                  stroke="var(--theme-surface-muted)"
                   strokeWidth="10"
                   strokeLinecap="round"
-                  pathLength={100}
-                  strokeDasharray={100}
-                  strokeDashoffset={Math.max(0, 100 - Math.min(100, summary.overallAchievementPct))}
-                  style={{ transition: 'stroke-dashoffset 0.85s cubic-bezier(0.16, 1, 0.3, 1), stroke 0.3s ease' }}
                 />
-              )}
-              <text
-                x="50"
-                y="49"
-                textAnchor="middle"
-                fill="var(--theme-ink-muted)"
-                fontSize="11"
-                fontWeight="700"
-                className="font-num"
-              >
-                {summary.overallAchievementPct !== null ? '100%' : '—'}
-              </text>
-            </svg>
+                {summary.overallAchievementPct !== null && (
+                  <path
+                    d="M 10 50 A 40 40 0 0 1 90 50"
+                    fill="none"
+                    stroke={
+                      summary.overallAchievementPct >= 100
+                        ? '#16A34A'
+                        : summary.overallAchievementPct >= 75
+                        ? '#D97706'
+                        : '#DC2626'
+                    }
+                    strokeWidth="10"
+                    strokeLinecap="round"
+                    pathLength={100}
+                    strokeDasharray={100}
+                    strokeDashoffset={Math.max(0, 100 - Math.min(100, summary.overallAchievementPct))}
+                    style={{ transition: 'stroke-dashoffset 0.85s cubic-bezier(0.16, 1, 0.3, 1), stroke 0.3s ease' }}
+                  />
+                )}
+                <text
+                  x="50"
+                  y="49"
+                  textAnchor="middle"
+                  fill="var(--theme-ink-muted)"
+                  fontSize="11"
+                  fontWeight="700"
+                  className="font-num"
+                >
+                  {summary.overallAchievementPct !== null ? '100%' : '—'}
+                </text>
+              </svg>
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 pb-5 border-b border-divider">
+          <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
+            <p className="text-[11px] text-ink-muted">
+              Total Aktual Penjualan Keluar
+            </p>
+            <p className="stat-val-3d font-num text-xl sm:text-2xl font-bold text-accent-text mt-1">
+              <AnimatedNumber value={summary.totalActualKtn} formatter={(v) => fmtDec(v, 1)} />
+              <span className="ml-1.5 text-xs font-medium text-ink-muted">Ktn</span>
+            </p>
+            <p className="text-[11px] text-ink-muted mt-0.5 font-num">
+              Dari {summary.pdusWithBasisData}/{summary.pduRows.length} PDU berdata transaksi
+            </p>
+          </div>
 
-      {/* Per-PDU Target vs Actual Cards */}
-      <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        {summary.pduRows.map((row, idx) => {
-          const st = STATUS_STYLE[row.status];
-          const pctWidth = row.achievementPct !== null ? Math.min(100, Math.max(3, row.achievementPct)) : 0;
-          return (
-            <div
-              key={row.pduId}
-              className="report-card-3d rounded-xl border border-hairline bg-surface-soft p-4 flex flex-col justify-between gap-3"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-sm font-bold text-ink truncate">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: row.color }}
-                    />
-                    {row.shortName}
+          <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
+            <p className="text-[11px] text-ink-muted">Rata-rata / Bulan</p>
+            <p className="stat-val-3d font-num text-xl sm:text-2xl font-bold text-ink mt-1">
+              <AnimatedNumber value={summary.avgMonthlyActualKtn} formatter={(v) => fmtDec(v, 1)} />
+              <span className="ml-1.5 text-xs font-medium text-ink-muted">Ktn</span>
+            </p>
+            <p className="text-[11px] text-ink-muted mt-0.5 font-num">
+              {summary.monthlySeries.length} bulan laporan tercatat
+            </p>
+          </div>
+
+          <div className="report-card-3d rounded-xl bg-surface-soft border border-hairline px-4 py-3">
+            <p className="text-[11px] text-ink-muted flex items-center gap-1">
+              <Trophy className="w-3.5 h-3.5 text-[#D97706]" />
+              Distributor Terbanyak
+            </p>
+            {summary.topPdu ? (
+              <>
+                <div className="flex items-baseline justify-between gap-2 mt-1">
+                  <span className="font-display text-lg sm:text-xl font-bold text-ink truncate">
+                    {summary.topPdu.shortName}
                   </span>
-                  <span className={`font-num text-sm font-bold shrink-0 ${st.textClass}`}>
-                    {row.achievementPct !== null ? (
-                      <AnimatedNumber
-                        value={row.achievementPct}
-                        formatter={(v) => fmtPct(v, 0)}
-                      />
-                    ) : (
-                      '—'
-                    )}
+                  <span className="font-num text-base font-bold text-[#D97706] shrink-0">
+                    {fmtDec(summary.topPdu.actualKtn, 1)} Ktn
                   </span>
                 </div>
                 <p className="text-[11px] text-ink-muted mt-0.5 font-num">
-                  Target: {fmtDec(row.monthlyTargetKtn, 0)} Ktn/bln
+                  Porsi {fmtPct(summary.topPdu.sharePct, 1)} · terakhir {summary.topPdu.latestMonthLabel}
                 </p>
-              </div>
+              </>
+            ) : (
+              <p className="text-sm font-semibold text-ink-muted mt-1">—</p>
+            )}
+          </div>
+        </div>
+      )}
 
-              <div className="space-y-2">
-                {/* Progress bar with subtle 100% completion track */}
-                <div className="h-2 rounded-full bg-surface-muted overflow-hidden relative">
-                  {row.hasBasisData && (
-                    <div
-                      className="report-bar-grow h-full rounded-full transition-all duration-500"
-                      style={{
-                        width: `${pctWidth}%`,
-                        backgroundColor: st.color,
-                        ['--reveal-delay' as string]: `${160 + idx * 60}ms`,
-                      }}
-                    />
-                  )}
-                </div>
-
-                {row.hasBasisData ? (
-                  <div className="flex items-center justify-between gap-1 text-[11px] font-num">
-                    <span className="text-ink-soft font-semibold">
-                      {fmtDec(row.actualKtn, 1)} / {fmtDec(row.targetTotalKtn, 0)} Ktn
+      {/* Per-PDU Cards */}
+      {isSellingIn ? (
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {summary.pduRows.map((row, idx) => {
+            const st = STATUS_STYLE[row.status];
+            const pctWidth = row.achievementPct !== null ? Math.min(100, Math.max(3, row.achievementPct)) : 0;
+            return (
+              <div
+                key={row.pduId}
+                className="report-card-3d rounded-xl border border-hairline bg-surface-soft p-4 flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-sm font-bold text-ink truncate">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: row.color }}
+                      />
+                      {row.shortName}
                     </span>
-                    <span className={`font-bold shrink-0 ${st.textClass}`}>
-                      {row.gapKtn >= 0 ? '+' : ''}
-                      {fmtDec(row.gapKtn, 1)}
+                    <span className={`font-num text-sm font-bold shrink-0 ${st.textClass}`}>
+                      {row.achievementPct !== null ? (
+                        <AnimatedNumber
+                          value={row.achievementPct}
+                          formatter={(v) => fmtPct(v, 0)}
+                        />
+                      ) : (
+                        '—'
+                      )}
                     </span>
                   </div>
-                ) : (
-                  <p className="text-[11px] text-ink-muted">
-                    Upload Excel {basis === 'selling-in' ? 'SI' : 'transaksi'} →
+                  <p className="text-[11px] text-ink-muted mt-0.5 font-num">
+                    Target: {fmtDec(row.monthlyTargetKtn, 0)} Ktn/bln
                   </p>
-                )}
+                </div>
 
-                <p className={`text-[10px] font-semibold ${st.textClass}`}>
-                  {row.hasBasisData
-                    ? `${st.label} · ${row.activeMonthCount} bln tercatat`
-                    : st.label}
-                </p>
+                <div className="space-y-2">
+                  <div className="h-2 rounded-full bg-surface-muted overflow-hidden relative">
+                    {row.hasBasisData && (
+                      <div
+                        className="report-bar-grow h-full rounded-full transition-all duration-500"
+                        style={{
+                          width: `${pctWidth}%`,
+                          backgroundColor: st.color,
+                          ['--reveal-delay' as string]: `${160 + idx * 60}ms`,
+                        }}
+                      />
+                    )}
+                  </div>
+
+                  {row.hasBasisData ? (
+                    <div className="flex items-center justify-between gap-1 text-[11px] font-num">
+                      <span className="text-ink-soft font-semibold">
+                        {fmtDec(row.actualKtn, 1)} / {fmtDec(row.targetTotalKtn, 0)} Ktn
+                      </span>
+                      <span className={`font-bold shrink-0 ${st.textClass}`}>
+                        {row.gapKtn >= 0 ? '+' : ''}
+                        {fmtDec(row.gapKtn, 1)}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-ink-muted">Upload Excel SI →</p>
+                  )}
+
+                  <p className={`text-[10px] font-semibold ${st.textClass}`}>
+                    {row.hasBasisData
+                      ? `${st.label} · ${row.activeMonthCount} bln tercatat`
+                      : st.label}
+                  </p>
+                </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="mt-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display text-sm sm:text-base font-bold text-ink">
+              Peringkat Distributor Penjualan Keluar Terbanyak
+            </h3>
+            <span className="text-[11px] text-ink-muted">
+              Diurutkan dari total aktual tertinggi hingga bulan laporan terakhir
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {summary.rankedRows.map((row, idx) => {
+              const rank = idx + 1;
+              const barWidth = row.actualKtn > 0 ? Math.max(5, Math.min(100, (row.actualKtn / maxRankActual) * 100)) : 0;
+              return (
+                <div
+                  key={row.pduId}
+                  className={`report-card-3d rounded-xl border p-4 flex flex-col justify-between gap-3 ${
+                    rank === 1 && row.actualKtn > 0
+                      ? 'border-[#F59E0B]/60 bg-[#FFFBEB]/60 dark:bg-[#78350F]/15'
+                      : 'border-hairline bg-surface-soft'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-ink truncate">
+                        <span
+                          className={`inline-flex items-center justify-center w-5 h-5 rounded-md font-num text-[11px] font-bold shrink-0 ${
+                            rank === 1 && row.actualKtn > 0
+                              ? 'bg-[#D97706] text-white'
+                              : 'bg-surface-muted text-ink-soft'
+                          }`}
+                        >
+                          #{rank}
+                        </span>
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: row.color }}
+                        />
+                        {row.shortName}
+                      </span>
+                      <span className="font-num text-[11px] font-bold text-accent-text shrink-0">
+                        {row.actualKtn > 0 ? fmtPct(row.sharePct, 1) : '—'}
+                      </span>
+                    </div>
+                    <p className="font-num text-lg font-bold text-ink mt-2">
+                      {row.actualKtn > 0 ? (
+                        <>
+                          <AnimatedNumber value={row.actualKtn} formatter={(v) => fmtDec(v, 1)} />
+                          <span className="ml-1 text-xs font-medium text-ink-muted">Ktn</span>
+                        </>
+                      ) : (
+                        <span className="text-sm font-medium text-ink-muted">Belum ada data</span>
+                      )}
+                    </p>
+                  </div>
 
-      {/* Monthly Achievement Rate (%) Visual Strip (shown in BOTH Executive Summary & Distributor) */}
-      {summary.monthlySeries.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="h-2 rounded-full bg-surface-muted overflow-hidden">
+                      {row.actualKtn > 0 && (
+                        <div
+                          className="report-bar-grow h-full rounded-full transition-all duration-500"
+                          style={{
+                            width: `${barWidth}%`,
+                            backgroundColor: rank === 1 ? '#D97706' : row.color,
+                            ['--reveal-delay' as string]: `${160 + idx * 60}ms`,
+                          }}
+                        />
+                      )}
+                    </div>
+                    {row.actualKtn > 0 ? (
+                      <div className="flex items-center justify-between text-[10px] text-ink-muted font-num">
+                        <span>Avg {fmtDec(row.avgMonthlyKtn, 1)}/bln</span>
+                        <span>
+                          {row.latestMonthLabel}: {fmtDec(row.latestMonthKtn, 1)}
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="text-[10px] text-ink-muted">Menunggu laporan transaksi</p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Monthly Chart Strip */}
+      {summary.monthlySeries.length > 0 && isSellingIn && (
         <div className="mt-5 pt-5 border-t border-divider space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -488,7 +651,7 @@ export default function TargetAchievementPanel({
                 Grafik Achievement Rate Bulanan (%)
               </h3>
               <p className="text-[11px] text-ink-muted">
-                Garis putus-putus menandai target penuh <strong className="text-ink-soft">100%</strong> ({basis === 'selling-in' ? 'Pengambilan SI' : 'Penjualan Keluar'})
+                Garis putus-putus menandai target penuh <strong className="text-ink-soft">100%</strong> (Pengambilan SI)
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink-soft">
@@ -511,7 +674,7 @@ export default function TargetAchievementPanel({
                   ...pt,
                   pctValue: pt.achievementPct ?? 0,
                 }))}
-                margin={{ top: 10, right: 12, left: -12, bottom: 0 }}
+                margin={{ top: 18, right: 12, left: -12, bottom: 0 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--theme-divider)" vertical={false} />
                 <XAxis
@@ -581,16 +744,80 @@ export default function TargetAchievementPanel({
         </div>
       )}
 
-      {/* Interactive Monthly Target vs Actual Chart (full mode) */}
-      {!compact && summary.monthlySeries.length > 0 && (
+      {summary.monthlySeries.length > 0 && !isSellingIn && (
+        <div className="mt-5 pt-5 border-t border-divider space-y-3">
+          <div>
+            <h3 className="font-display text-sm sm:text-base font-bold text-ink">
+              Tren Aktual Penjualan Keluar Bulanan (Karton)
+            </h3>
+            <p className="text-[11px] text-ink-muted">
+              Volume keluar gabungan seluruh PDU terpilih — tidak memakai garis target
+            </p>
+          </div>
+          <div className={compact ? 'h-[195px] w-full' : 'h-[220px] w-full'}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={summary.monthlySeries}
+                margin={{ top: 20, right: 12, left: -12, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--theme-divider)" vertical={false} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fontSize: 11.5, fill: 'var(--theme-ink-soft)', fontWeight: 500 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fontSize: 11, fill: 'var(--theme-ink-muted)' }}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v) => fmtDec(v, 0)}
+                />
+                <Tooltip
+                  formatter={(value: unknown) => [`${fmtDec(Number(value), 2)} Ktn`, 'Aktual Penjualan Keluar']}
+                  contentStyle={{
+                    backgroundColor: '#14261E',
+                    border: 'none',
+                    borderRadius: '10px',
+                    color: '#FFFFFF',
+                    fontSize: '12px',
+                  }}
+                  itemStyle={{ color: '#E2F5EF' }}
+                  labelStyle={{ color: '#94A89E', marginBottom: '2px' }}
+                />
+                <Bar dataKey="actualKtn" radius={[6, 6, 0, 0]} maxBarSize={42} animationDuration={760}>
+                  {summary.monthlySeries.map((pt) => {
+                    const isSelected = selectedMonth === pt.bulanNo;
+                    return (
+                      <Cell
+                        key={pt.key}
+                        fill={isSelected ? '#D97706' : '#0F766E'}
+                      />
+                    );
+                  })}
+                  <LabelList
+                    dataKey="actualKtn"
+                    position="top"
+                    formatter={(v: unknown) => fmtDec(Number(v), 1)}
+                    style={{ fontSize: '11px', fontWeight: 700, fill: 'var(--theme-ink-soft)' }}
+                  />
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Monthly Target vs Actual Chart (full mode, Selling-In only) */}
+      {!compact && isSellingIn && summary.monthlySeries.length > 0 && (
         <div className="mt-6 pt-5 border-t border-divider space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-base font-bold text-ink">
-                Pencapaian Bulanan: Target vs {basis === 'selling-in' ? 'Pengambilan (SI)' : 'Penjualan Keluar'}
+                Pencapaian Bulanan: Target vs Pengambilan (SI)
               </h3>
               <p className="text-xs text-ink-muted">
-                Dihitung otomatis dari bulan dan PDU yang memiliki data laporan (Karton)
+                Dihitung otomatis dari bulan dan PDU yang memiliki data laporan Selling-In (Karton)
               </p>
             </div>
             <div className="flex items-center gap-0.5 p-1 bg-canvas rounded-lg">
@@ -621,11 +848,7 @@ export default function TargetAchievementPanel({
               data={threeData}
               series={[
                 { key: 'target', label: 'Target (Ktn)', color: '#94A3B8' },
-                {
-                  key: 'actual',
-                  label: basis === 'selling-in' ? 'Pengambilan (SI)' : 'Penjualan Keluar',
-                  color: '#16A34A',
-                },
+                { key: 'actual', label: 'Pengambilan (SI)', color: '#16A34A' },
               ]}
               mode="grouped"
               unitLabel="Ktn"
@@ -646,11 +869,7 @@ export default function TargetAchievementPanel({
                   <Tooltip
                     formatter={(v: unknown, name: unknown) => [
                       `${fmtDec(Number(v), 2)} Ktn`,
-                      name === 'targetKtn'
-                        ? 'Target'
-                        : basis === 'selling-in'
-                        ? 'Pengambilan (SI)'
-                        : 'Penjualan Keluar',
+                      name === 'targetKtn' ? 'Target' : 'Pengambilan (SI)',
                     ]}
                     contentStyle={{
                       backgroundColor: '#14261E',

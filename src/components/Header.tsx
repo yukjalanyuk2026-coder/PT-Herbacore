@@ -14,6 +14,7 @@ const NAV_ITEMS: { id: NavTab; label: string }[] = [
   { id: 'stok', label: 'Stok' },
   { id: 'outlet', label: 'Outlet' },
   { id: 'produk', label: 'Produk' },
+  { id: 'meta-ads', label: 'Meta Ads' },
 ];
 
 export default function Header({ activeTab, onTabChange, onOpenUpload }: HeaderProps) {

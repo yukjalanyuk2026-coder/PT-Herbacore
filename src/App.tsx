@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, ClipboardCheck, Download, Palette, Play, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Calendar, CheckCircle2, ClipboardCheck, Download, FileDown, Loader2, Palette, Play, TrendingDown, TrendingUp, X } from 'lucide-react';
 import {
   BackupEnvelope,
   DisplayUnit,
+  MasterOutletStore,
+  MasterProductUnitStore,
   NavTab,
   PduDataset,
   PduId,
@@ -13,13 +15,22 @@ import {
 import { INITIAL_SNAPSHOT_DATASETS, PDU_MAP, PDU_PROFILES } from './data/masterData';
 import { computeCombinedMetrics, MONTH_NAMES_ID } from './lib/analytics';
 import { fmtCompact, fmtDec, fmtInt, fmtPct } from './lib/format';
-import { aggregatePduDataset, exportConsolidatedMasterExcel } from './lib/excelParser';
+import {
+  aggregatePduDataset,
+  applyMasterOutletsToDatasets,
+  exportConsolidatedMasterExcel,
+} from './lib/excelParser';
+import { exportCurrentReportToPdf } from './lib/pdfExport';
 import {
   clearDatasetsStorage,
   loadDatasetsFromStorage,
+  loadMasterOutlets,
+  loadMasterProductUnits,
   loadProductAliases,
   loadUnitRules,
   saveDatasetsToStorage,
+  saveMasterOutlets,
+  saveMasterProductUnits,
   saveProductAliases,
   saveUnitRules,
 } from './lib/storage';
@@ -30,6 +41,7 @@ import CoverageView from './components/CoverageView';
 import StockView from './components/StockView';
 import OutletView from './components/OutletView';
 import ProductSalesView from './components/ProductSalesView';
+import MetaAdsView from './components/MetaAdsView';
 import UploadModal from './components/UploadModal';
 import PostUploadAuditModal from './components/PostUploadAuditModal';
 import IntroBumper from './components/IntroBumper';
@@ -53,6 +65,8 @@ export default function App() {
   const [datasets, setDatasets] = useState<Record<PduId, PduDataset>>(INITIAL_SNAPSHOT_DATASETS);
   const [unitRules, setUnitRules] = useState<UnitOverrideRule[]>([]);
   const [productAliases, setProductAliases] = useState<ProductAliasRule[]>([]);
+  const [masterOutlets, setMasterOutlets] = useState<MasterOutletStore | null>(null);
+  const [masterProductUnits, setMasterProductUnits] = useState<MasterProductUnitStore | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [selectedPdu, setSelectedPdu] = useState<PduId | 'all'>('all');
   const [selectedYear, setSelectedYear] = useState<number | 'all'>('all');
@@ -69,6 +83,25 @@ export default function App() {
   const [showIntro, setShowIntro] = useState(true);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themePrefs, setThemePrefs] = useState<ThemePreferences>(() => loadThemePreferences());
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const reportRef = useRef<HTMLDivElement | null>(null);
+  const [periodTick, setPeriodTick] = useState(0);
+  const periodMountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!periodMountedRef.current) {
+      periodMountedRef.current = true;
+      return;
+    }
+    setPeriodTick((t) => t + 1);
+  }, [selectedYear, selectedMonth]);
+
+  const periodTransitionClass =
+    periodTick === 0
+      ? ''
+      : periodTick % 2 === 1
+      ? 'period-transition-a'
+      : 'period-transition-b';
 
   useEffect(() => {
     applyThemeToDocument(themePrefs);
@@ -84,13 +117,21 @@ export default function App() {
   useEffect(() => {
     let active = true;
     (async () => {
-      const [saved, rules, aliases] = await Promise.all([
+      const [saved, rules, aliases, mOutlets, mUnits] = await Promise.all([
         loadDatasetsFromStorage(),
         loadUnitRules(),
         loadProductAliases(),
+        loadMasterOutlets(),
+        loadMasterProductUnits(),
       ]);
       if (!active) return;
-      if (saved) setDatasets(saved);
+      if (mOutlets) setMasterOutlets(mOutlets);
+      if (mUnits) setMasterProductUnits(mUnits);
+      if (saved) {
+        setDatasets(mOutlets ? applyMasterOutletsToDatasets(saved, mOutlets) : saved);
+      } else if (mOutlets) {
+        setDatasets((prev) => applyMasterOutletsToDatasets(prev, mOutlets));
+      }
       if (rules && rules.length > 0) setUnitRules(rules);
       if (aliases && aliases.length > 0) setProductAliases(aliases);
     })();
@@ -133,10 +174,13 @@ export default function App() {
 
   const handleApplyUpload = (pduId: PduId, parsed: UploadParseResult) => {
     setDatasets((prev) => {
-      const updated: Record<PduId, PduDataset> = {
+      let updated: Record<PduId, PduDataset> = {
         ...prev,
         [pduId]: aggregatePduDataset(pduId, prev[pduId], parsed),
       };
+      if (masterOutlets && masterOutlets.locked) {
+        updated = applyMasterOutletsToDatasets(updated, masterOutlets);
+      }
       saveDatasetsToStorage(updated);
       return updated;
     });
@@ -155,13 +199,47 @@ export default function App() {
     showToast('Alias nama produk disimpan & akan otomatis dikenali');
   };
 
+  const handleSaveMasterOutlets = (store: MasterOutletStore | null) => {
+    setMasterOutlets(store);
+    saveMasterOutlets(store);
+    if (store && store.entries.length > 0) {
+      setDatasets((prev) => {
+        const updated = applyMasterOutletsToDatasets(prev, store);
+        saveDatasetsToStorage(updated);
+        return updated;
+      });
+      showToast(`Master Outlet Resmi (${store.entries.length} outlet) dikunci & diterapkan`);
+    } else {
+      showToast('Kunci Master Outlet Resmi dibuka');
+    }
+  };
+
+  const handleSaveMasterProductUnits = (store: MasterProductUnitStore | null) => {
+    setMasterProductUnits(store);
+    saveMasterProductUnits(store);
+    if (store && store.entries.length > 0) {
+      showToast(`Master Produk & Satuan (${store.entries.length} SKU) dikunci`);
+    } else {
+      showToast('Master Produk & Satuan dikembalikan ke standar bawaan');
+    }
+  };
+
   const handleRestoreBackup = (envelope: BackupEnvelope) => {
-    setDatasets(envelope.datasets);
+    const nextOutlets = envelope.masterOutlets || null;
+    const nextUnits = envelope.masterProductUnits || null;
+    const restoredDatasets = nextOutlets
+      ? applyMasterOutletsToDatasets(envelope.datasets, nextOutlets)
+      : envelope.datasets;
+    setDatasets(restoredDatasets);
     setUnitRules(envelope.unitRules);
     setProductAliases(envelope.productAliases);
-    saveDatasetsToStorage(envelope.datasets);
+    setMasterOutlets(nextOutlets);
+    setMasterProductUnits(nextUnits);
+    saveDatasetsToStorage(restoredDatasets);
     saveUnitRules(envelope.unitRules);
     saveProductAliases(envelope.productAliases);
+    saveMasterOutlets(nextOutlets);
+    saveMasterProductUnits(nextUnits);
     setSelectedPdu('all');
     setSelectedYear('all');
     setSelectedMonth('all');
@@ -180,6 +258,49 @@ export default function App() {
     showToast('Data dikembalikan ke snapshot awal');
   };
 
+  const handleExportPdf = async () => {
+    if (exportingPdf || !reportRef.current) return;
+    const TAB_LABELS: Record<NavTab, string> = {
+      overview: 'Ringkasan Eksekutif',
+      distributor: 'Rapor 5 Distributor',
+      wilayah: 'Cakupan Wilayah',
+      stok: 'Stok Gudang',
+      outlet: 'Outlet & Loyalitas',
+      produk: 'Produk & Kategori',
+      'meta-ads': 'Strategi Meta Ads',
+    };
+    const pduLabel =
+      activeTab === 'distributor' || selectedPdu === 'all'
+        ? 'Semua 5 PDU'
+        : PDU_MAP[selectedPdu]?.nama ?? selectedPdu;
+    const monthName =
+      selectedMonth !== 'all'
+        ? MONTH_NAMES_ID.find((m) => m.no === selectedMonth)?.name ?? ''
+        : '';
+    const periodLabel = monthName
+      ? `${monthName}${selectedYear !== 'all' ? ` ${selectedYear}` : ''}`
+      : selectedYear !== 'all'
+      ? `Tahun ${selectedYear}`
+      : 'Semua Bulan';
+
+    setExportingPdf(true);
+    try {
+      const fileName = await exportCurrentReportToPdf({
+        element: reportRef.current,
+        tabLabel: TAB_LABELS[activeTab],
+        pduLabel,
+        periodLabel,
+        unitLabel: unit === 'karton' ? 'Karton' : 'PCS',
+        fileSlug: activeTab,
+      });
+      showToast(`PDF berhasil diunduh: ${fileName}`);
+    } catch {
+      showToast('Gagal mengekspor PDF. Silakan coba lagi.');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col transition-colors duration-200">
       <Header
@@ -191,34 +312,40 @@ export default function App() {
       {/* Workspace Filter Strip (outside top header contract) */}
       <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-1">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Distributor Filter Segmented Bar */}
-          <div className="flex items-center gap-1 p-1 bg-surface border border-hairline rounded-xl overflow-x-auto max-w-full">
-            <button
-              type="button"
-              onClick={() => setSelectedPdu('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                selectedPdu === 'all'
-                  ? 'bg-hero text-white'
-                  : 'text-ink-soft hover:text-ink'
-              }`}
-            >
-              Semua 5 PDU
-            </button>
-            {PDU_PROFILES.map((p) => (
+          {/* Distributor Filter Segmented Bar (hidden individual PDU buttons on Distributor tab) */}
+          {activeTab === 'distributor' ? (
+            <div className="inline-flex items-center px-3.5 py-2 rounded-xl bg-surface border border-hairline text-xs font-semibold text-ink-soft">
+              Menampilkan perbandingan seluruh 5 PDU
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 p-1 bg-surface border border-hairline rounded-xl overflow-x-auto max-w-full">
               <button
-                key={p.id}
                 type="button"
-                onClick={() => setSelectedPdu(p.id)}
+                onClick={() => setSelectedPdu('all')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedPdu === p.id
-                    ? 'bg-accent text-on-accent'
+                  selectedPdu === 'all'
+                    ? 'bg-hero text-white'
                     : 'text-ink-soft hover:text-ink'
                 }`}
               >
-                {p.shortName}
+                Semua 5 PDU
               </button>
-            ))}
-          </div>
+              {PDU_PROFILES.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setSelectedPdu(p.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    selectedPdu === p.id
+                      ? 'bg-accent text-on-accent'
+                      : 'text-ink-soft hover:text-ink'
+                  }`}
+                >
+                  {p.shortName}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Right controls: Month filter + Unit toggle + Quick Export */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -333,6 +460,24 @@ export default function App() {
 
             <button
               type="button"
+              onClick={handleExportPdf}
+              disabled={exportingPdf}
+              title="Ekspor laporan infografis halaman ini langsung ke dokumen PDF"
+              aria-label="Ekspor laporan ke PDF"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-hero border border-hero text-xs font-semibold text-white hover:bg-accent hover:border-accent disabled:opacity-65 disabled:cursor-wait transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {exportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileDown className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {exportingPdf ? 'Membuat PDF…' : 'Ekspor PDF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowIntro(true)}
               title="Putar ulang video bumper intro PT Herbacore"
               aria-label="Putar ulang intro"
@@ -362,7 +507,10 @@ export default function App() {
 
         {/* Month-over-Month Comparison Strip (visible only when a single month is selected) */}
         {metrics.monthComparison && (
-          <div className="mt-3 px-4 py-3 rounded-xl bg-surface border border-accent-border flex flex-wrap items-center justify-between gap-3">
+          <div
+            key={`${selectedYear}-${selectedMonth}`}
+            className="period-strip-enter mt-3 px-4 py-3 rounded-xl bg-surface border border-accent-border flex flex-wrap items-center justify-between gap-3"
+          >
             {metrics.monthComparison.hasData ? (
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
                 <div>
@@ -451,7 +599,11 @@ export default function App() {
 
       {/* Main Infographic Viewport */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5">
-        <div key={activeTab} className="report-page-enter">
+        <div
+          key={activeTab}
+          ref={reportRef}
+          className={`report-page-enter ${periodTransitionClass}`}
+        >
           {activeTab === 'overview' && (
             <OverviewView
               metrics={metrics}
@@ -484,6 +636,14 @@ export default function App() {
             <OutletView metrics={metrics} unit={unit} onOpenUpload={handleOpenUpload} />
           )}
           {activeTab === 'produk' && <ProductSalesView metrics={metrics} unit={unit} />}
+          {activeTab === 'meta-ads' && (
+            <MetaAdsView
+              metrics={metrics}
+              datasets={datasets}
+              unit={unit}
+              onOpenUpload={handleOpenUpload}
+            />
+          )}
         </div>
       </main>
 
@@ -526,6 +686,8 @@ export default function App() {
         datasets={datasets}
         unitRules={unitRules}
         productAliases={productAliases}
+        masterOutlets={masterOutlets}
+        masterProductUnits={masterProductUnits}
         onClose={() => setUploadOpen(false)}
         onApplyUpload={handleApplyUpload}
         onCommitComplete={(pdus) => {
@@ -534,6 +696,8 @@ export default function App() {
         }}
         onSaveUnitRules={handleSaveRules}
         onSaveProductAliases={handleSaveProductAliases}
+        onSaveMasterOutlets={handleSaveMasterOutlets}
+        onSaveMasterProductUnits={handleSaveMasterProductUnits}
         onRestoreBackup={handleRestoreBackup}
         onResetSnapshot={handleResetSnapshot}
       />
