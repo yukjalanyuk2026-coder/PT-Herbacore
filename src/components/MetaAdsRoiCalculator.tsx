@@ -60,8 +60,8 @@ const PILLAR_MULTIPLIERS: Record<
   { short: string; cplFactor: number; closingFactor: number }
 > = {
   ekspansi: { short: 'Area Kosong', cplFactor: 1.15, closingFactor: 0.85 },
-  repeat: { short: 'Repeat', cplFactor: 0.85, closingFactor: 1.2 },
-  'cross-sell': { short: 'Cross-Sell', cplFactor: 0.9, closingFactor: 1.15 },
+  repeat: { short: 'Beli Lagi', cplFactor: 0.85, closingFactor: 1.2 },
+  'cross-sell': { short: 'Produk Lain', cplFactor: 0.9, closingFactor: 1.15 },
 };
 
 export default function MetaAdsRoiCalculator({
@@ -144,22 +144,22 @@ export default function MetaAdsRoiCalculator({
 
   const handleCopySummary = async () => {
     const lines = [
-      `PROYEKSI ROI & KONVERSI META ADS — PT HERBACORE`,
+      `PERKIRAAN HASIL & UNTUNG IKLAN META ADS — PT HERBACORE`,
       `Anggaran Iklan: ${fmtRupiahCompact(totalBudgetRp)}/bulan`,
-      `Asumsi Funnel: CPL ${fmtRupiah(assumptions.cplRp)} | Closing ${assumptions.closingRatePct}% | AOV ${fmtRupiah(assumptions.avgOrderValueRp)} | Margin ${assumptions.grossMarginPct}%`,
+      `Asumsi Hitungan: Biaya per Chat WA ${fmtRupiah(assumptions.cplRp)} | Jadi Order ${assumptions.closingRatePct}% | Rata-rata Belanja ${fmtRupiah(assumptions.avgOrderValueRp)} | Untung Kotor ${assumptions.grossMarginPct}%`,
       ``,
-      `HASIL PROYEKSI:`,
-      `- Estimasi Lead / Chat WA: ${fmtInt(calc.totalLeads)} (~${fmtInt(calc.dailyLeads)}/hari)`,
-      `- Estimasi Order Baru: ${fmtInt(calc.totalOrders)} order (CAC ${fmtRupiahCompact(calc.cacRp)}/order)`,
-      `- Proyeksi Omzet: ${fmtRupiahCompact(calc.totalRevenue)} (ROAS ${fmtDec(calc.roas, 2)}x)`,
-      `- Laba Kotor (sebelum ads): ${fmtRupiahCompact(calc.totalGrossProfit)}`,
-      `- Estimasi Laba Bersih Iklan: ${calc.totalNetProfit >= 0 ? '+' : ''}${fmtRupiahCompact(calc.totalNetProfit)} (ROI ${calc.roiPct >= 0 ? '+' : ''}${fmtPct(calc.roiPct, 1)})`,
-      `- Titik Impas (Break-Even): ${fmtInt(calc.breakEvenOrders)} order (${fmtDec(calc.breakEvenRoas, 2)}x ROAS)`,
+      `HASIL PERKIRAAN:`,
+      `- Perkiraan Chat Masuk (WA): ${fmtInt(calc.totalLeads)} (~${fmtInt(calc.dailyLeads)}/hari)`,
+      `- Perkiraan Order Baru: ${fmtInt(calc.totalOrders)} order (biaya per order ${fmtRupiahCompact(calc.cacRp)})`,
+      `- Perkiraan Omzet: ${fmtRupiahCompact(calc.totalRevenue)} (${fmtDec(calc.roas, 2)}x dari biaya iklan)`,
+      `- Untung Kotor (sebelum biaya iklan): ${fmtRupiahCompact(calc.totalGrossProfit)}`,
+      `- Perkiraan Untung Bersih Iklan: ${calc.totalNetProfit >= 0 ? '+' : ''}${fmtRupiahCompact(calc.totalNetProfit)} (${calc.roiPct >= 0 ? '+' : ''}${fmtPct(calc.roiPct, 1)})`,
+      `- Titik Impas (Balik Modal): ${fmtInt(calc.breakEvenOrders)} order (${fmtDec(calc.breakEvenRoas, 2)}x omzet dibanding biaya iklan)`,
       ``,
-      `RINCIAN PER PILAR:`,
+      `RINCIAN PER JENIS IKLAN:`,
       ...calc.pillarRows.map(
         (r) =>
-          `• ${r.name} (${r.budgetSharePct}%): Budget ${fmtRupiahCompact(r.budgetRp)} → ${fmtInt(r.estOrders)} order · Omzet ${fmtRupiahCompact(r.estRevenue)} · ROI ${r.roiPct >= 0 ? '+' : ''}${fmtPct(r.roiPct, 0)}`
+          `• ${r.name} (${r.budgetSharePct}%): Anggaran ${fmtRupiahCompact(r.budgetRp)} → ${fmtInt(r.estOrders)} order · Omzet ${fmtRupiahCompact(r.estRevenue)} · Untung ${r.roiPct >= 0 ? '+' : ''}${fmtPct(r.roiPct, 0)}`
       ),
     ];
     try {
@@ -185,10 +185,10 @@ export default function MetaAdsRoiCalculator({
             <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-accent-soft text-accent-text shrink-0">
               <Calculator className="w-4 h-4" />
             </span>
-            Kalkulator Proyeksi ROI & Konversi Penjualan
+            Kalkulator Perkiraan Hasil &amp; Untung Iklan
           </h2>
           <p className="text-xs sm:text-sm text-ink-muted mt-1">
-            Estimasi lead, order, omzet, dan laba bersih dari alokasi budget aktif{' '}
+            Perkiraan chat masuk, jumlah order, omzet, dan untung bersih dari anggaran{' '}
             <strong className="font-num text-ink">{fmtRupiahCompact(totalBudgetRp)}/bln</strong>
           </p>
         </div>
@@ -221,7 +221,7 @@ export default function MetaAdsRoiCalculator({
             }`}
           >
             {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? 'Tersalin' : 'Salin Proyeksi'}
+            {copied ? 'Tersalin' : 'Salin Perkiraan'}
           </button>
         </div>
       </div>
@@ -232,7 +232,7 @@ export default function MetaAdsRoiCalculator({
         <div className="lg:col-span-5 rounded-xl bg-surface-soft border border-hairline p-4 sm:p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-display text-sm font-bold text-ink">
-              Asumsi Corong Penjualan (Funnel)
+              Perkiraan Hasil Iklan
             </h3>
             <button
               type="button"
@@ -248,7 +248,7 @@ export default function MetaAdsRoiCalculator({
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs">
               <label htmlFor="roi-cpl" className="text-ink-soft font-medium">
-                Biaya per Lead / Chat WA (CPL)
+                Biaya per Chat Masuk (WA)
               </label>
               <span className="font-num font-bold text-ink">{fmtRupiah(assumptions.cplRp)}</span>
             </div>
@@ -273,7 +273,7 @@ export default function MetaAdsRoiCalculator({
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs">
               <label htmlFor="roi-closing" className="text-ink-soft font-medium">
-                Rasio Closing (Lead → Order)
+                Persentase Chat Jadi Order
               </label>
               <span className="font-num font-bold text-ink">{assumptions.closingRatePct}%</span>
             </div>
@@ -298,7 +298,7 @@ export default function MetaAdsRoiCalculator({
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs">
               <label htmlFor="roi-aov" className="text-ink-soft font-medium">
-                Rata-rata Nilai per Order (AOV)
+                Rata-rata Belanja per Order
               </label>
               <span className="font-num font-bold text-ink">
                 {fmtRupiah(assumptions.avgOrderValueRp)}
@@ -339,7 +339,7 @@ export default function MetaAdsRoiCalculator({
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs">
               <label htmlFor="roi-margin" className="text-ink-soft font-medium">
-                Margin Kotor Produk (%)
+                Untung Kotor Produk (%)
               </label>
               <span className="font-num font-bold text-ink">{assumptions.grossMarginPct}%</span>
             </div>
@@ -361,7 +361,7 @@ export default function MetaAdsRoiCalculator({
           </div>
 
           <p className="pt-2 border-t border-hairline text-[11px] text-ink-muted leading-snug">
-            Model otomatis memberi bobot konversi lebih hangat pada kampanye <strong>Repeat</strong> &amp; <strong>Cross-Sell</strong> dibanding <strong>Area Kosong</strong> (cold audience).
+            Perhitungan memberi peluang beli lebih tinggi pada iklan <strong>Beli Lagi</strong> &amp; <strong>Produk Lain</strong> dibanding <strong>Area Kosong</strong> (calon pembeli baru).
           </p>
         </div>
 
@@ -372,33 +372,33 @@ export default function MetaAdsRoiCalculator({
             <div className="rounded-xl bg-surface-soft border border-hairline p-3.5">
               <p className="text-[11px] text-ink-muted inline-flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 text-accent-text" />
-                Estimasi Lead / Chat WA
+                Perkiraan Chat Masuk (WA)
               </p>
               <p className="font-num text-2xl font-bold text-ink mt-1">
                 <AnimatedNumber value={calc.totalLeads} />
               </p>
               <p className="text-[11px] font-num text-ink-muted mt-0.5">
-                ~{fmtInt(calc.dailyLeads)} lead/hari
+                ~{fmtInt(calc.dailyLeads)} chat/hari
               </p>
             </div>
 
             <div className="rounded-xl bg-surface-soft border border-hairline p-3.5">
               <p className="text-[11px] text-ink-muted inline-flex items-center gap-1.5">
                 <ShoppingBag className="w-3.5 h-3.5 text-[#D97706]" />
-                Estimasi Order / Konversi
+                Perkiraan Order
               </p>
               <p className="font-num text-2xl font-bold text-ink mt-1">
                 <AnimatedNumber value={calc.totalOrders} />
               </p>
               <p className="text-[11px] font-num text-ink-muted mt-0.5">
-                CAC ~{fmtRupiahCompact(calc.cacRp)}/order
+                Biaya/order ~{fmtRupiahCompact(calc.cacRp)}
               </p>
             </div>
 
             <div className="rounded-xl bg-surface-soft border border-hairline p-3.5">
               <p className="text-[11px] text-ink-muted inline-flex items-center gap-1.5">
                 <Banknote className="w-3.5 h-3.5 text-accent-text" />
-                Proyeksi Omzet Penjualan
+                Perkiraan Omzet Penjualan
               </p>
               <p className="font-num text-2xl font-bold text-accent-text mt-1">
                 <AnimatedNumber
@@ -407,7 +407,7 @@ export default function MetaAdsRoiCalculator({
                 />
               </p>
               <p className="text-[11px] font-num text-ink-muted mt-0.5">
-                ROAS <strong className="text-ink">{fmtDec(calc.roas, 2)}x</strong> · impas {fmtDec(calc.breakEvenRoas, 2)}x
+                Balik Modal <strong className="text-ink">{fmtDec(calc.roas, 2)}x</strong> · impas {fmtDec(calc.breakEvenRoas, 2)}x
               </p>
             </div>
 
@@ -428,7 +428,7 @@ export default function MetaAdsRoiCalculator({
                 ) : (
                   <TrendingDown className="w-3.5 h-3.5" />
                 )}
-                Estimasi ROI (Laba Bersih)
+                Perkiraan Untung Bersih
               </p>
               <p
                 className={`font-num text-2xl font-bold mt-1 ${
@@ -442,7 +442,7 @@ export default function MetaAdsRoiCalculator({
               </p>
               <p className="text-[11px] font-num text-ink-soft mt-0.5">
                 {calc.totalNetProfit >= 0 ? '+' : ''}
-                {fmtRupiahCompact(calc.totalNetProfit)} · BEP {fmtInt(calc.breakEvenOrders)} order
+                {fmtRupiahCompact(calc.totalNetProfit)} · Titik impas {fmtInt(calc.breakEvenOrders)} order
               </p>
             </div>
           </div>
@@ -452,14 +452,14 @@ export default function MetaAdsRoiCalculator({
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <p className="text-xs font-bold text-ink inline-flex items-center gap-1.5">
                 <Percent className="w-3.5 h-3.5 text-accent-text" />
-                Perbandingan Proyeksi per Pilar Kampanye
+                Perbandingan Perkiraan per Jenis Kampanye
               </p>
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink-muted">
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-[#94A3B8]" /> Budget
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#94A3B8]" /> Anggaran
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-[#D97706]" /> Laba Kotor
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#D97706]" /> Untung Kotor
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="w-2.5 h-2.5 rounded-sm bg-[#0F766E]" /> Omzet
@@ -501,29 +501,29 @@ export default function MetaAdsRoiCalculator({
                             {row.name} ({row.budgetSharePct}%)
                           </p>
                           <div className="flex justify-between gap-4">
-                            <span className="text-white/75">Budget Iklan</span>
+                            <span className="text-white/75">Anggaran Iklan</span>
                             <span className="font-num text-slate-200">{fmtRupiahCompact(row.budgetRp)}</span>
                           </div>
                           <div className="flex justify-between gap-4">
-                            <span className="text-white/75">Lead / Order</span>
+                            <span className="text-white/75">Chat / Order</span>
                             <span className="font-num text-white">
                               {fmtInt(row.estLeads)} / {fmtInt(row.estOrders)}
                             </span>
                           </div>
                           <div className="flex justify-between gap-4">
-                            <span className="text-white/75">Omzet Proyeksi</span>
+                            <span className="text-white/75">Perkiraan Omzet</span>
                             <span className="font-num font-bold text-[#5EEAD4]">
                               {fmtRupiahCompact(row.estRevenue)}
                             </span>
                           </div>
                           <div className="flex justify-between gap-4">
-                            <span className="text-white/75">Laba Kotor</span>
+                            <span className="text-white/75">Untung Kotor</span>
                             <span className="font-num text-[#FCD34D]">
                               {fmtRupiahCompact(row.estGrossProfit)}
                             </span>
                           </div>
                           <div className="flex justify-between gap-4 pt-1 border-t border-white/10">
-                            <span className="text-white/75">ROI Bersih</span>
+                            <span className="text-white/75">Untung Bersih</span>
                             <span
                               className={`font-num font-bold ${
                                 row.roiPct >= 0 ? 'text-emerald-300' : 'text-rose-300'
@@ -566,7 +566,7 @@ export default function MetaAdsRoiCalculator({
       </div>
 
       <p className="text-[11px] text-ink-muted">
-        Catatan: Angka di atas adalah simulasi perencanaan berdasarkan asumsi yang dapat Anda ubah, bukan jaminan hasil aktual Meta Ads. Gunakan hasil 7–14 hari pertama untuk memperbarui CPL dan rasio closing.
+        Catatan: Angka di atas hanyalah perkiraan yang bisa Anda ubah, bukan jaminan hasil sebenarnya di Meta Ads. Pakai hasil 7–14 hari pertama untuk menyesuaikan biaya per chat dan persentase jadi order.
       </p>
     </section>
   );

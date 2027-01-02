@@ -11,9 +11,8 @@ import {
 import {
   ArrowDownRight,
   ArrowUpRight,
+  CalendarClock,
   Package,
-  Box,
-  BarChart3,
   Search,
   X,
   RotateCcw,
@@ -28,6 +27,7 @@ import {
   getSkuCategoryLabel,
 } from '../data/masterData';
 import { fmtCompact, fmtDec, fmtInt, unitSuffix } from '../lib/format';
+import { estimateStockoutInfo } from '../lib/followUpTracker';
 import { AnimatedNumber } from './Chart3DVisuals';
 import InteractiveColumn3D, { Column3DDatum, Column3DSeries } from './InteractiveColumn3D';
 import StockReconciliationPanel from './StockReconciliationPanel';
@@ -35,10 +35,10 @@ import StockReconciliationPanel from './StockReconciliationPanel';
 interface StockViewProps {
   metrics: CombinedViewMetrics;
   unit: DisplayUnit;
+  presentationMode?: boolean;
 }
 
-export default function StockView({ metrics, unit }: StockViewProps) {
-  const [chartView, setChartView] = useState<'3d' | '2d'>('3d');
+export default function StockView({ metrics, unit, presentationMode = false }: StockViewProps) {
   const [selectedCategory, setSelectedCategory] = useState<HerbalCategoryId>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const suffix = unitSuffix(unit);
@@ -325,36 +325,15 @@ export default function StockView({ metrics, unit }: StockViewProps) {
 
   return (
     <div className="space-y-6">
-      {/* Header + 3D/2D Mode Switch */}
+      {/* Header */}
       <div className="report-reveal flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-            Posisi & Konversi Stok 5 PDU
+            Posisi &amp; Perubahan Satuan Stok (5 Distributor)
           </h1>
           <p className="text-sm text-ink-muted mt-1">
-            Semua satuan mentah distributor diseragamkan otomatis ke PCS & Karton Master PT Herbacore
+            Semua satuan dari file distributor otomatis diseragamkan ke PCS &amp; Karton
           </p>
-        </div>
-
-        <div className="flex items-center gap-0.5 p-1 bg-surface border border-hairline rounded-xl">
-          <button
-            type="button"
-            onClick={() => setChartView('3d')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              chartView === '3d' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5" /> Menara 3D
-          </button>
-          <button
-            type="button"
-            onClick={() => setChartView('2d')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              chartView === '2d' ? 'bg-hero text-white' : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" /> Grafik 2D
-          </button>
         </div>
       </div>
 
@@ -494,7 +473,7 @@ export default function StockView({ metrics, unit }: StockViewProps) {
           className="report-reveal report-card-3d bg-surface border border-hairline rounded-2xl p-5"
           style={{ ['--reveal-delay' as string]: '120ms' }}
         >
-          <p className="text-xs text-ink-muted">SKU Terpantau</p>
+          <p className="text-xs text-ink-muted">Produk Terpantau</p>
           <p className="stat-val-3d font-num text-2xl sm:text-3xl font-bold text-ink mt-1.5">
             <AnimatedNumber value={kpiTotals.skuCount} />
           </p>
@@ -542,7 +521,7 @@ export default function StockView({ metrics, unit }: StockViewProps) {
                 <RotateCcw className="w-3.5 h-3.5" /> Tampilkan Semua Produk
               </button>
             </div>
-          ) : chartView === '3d' ? (
+          ) : (
             <InteractiveColumn3D
               data={threeData}
               series={threeSeries}
@@ -557,56 +536,6 @@ export default function StockView({ metrics, unit }: StockViewProps) {
                   : 'Klik menara 3D PDU untuk mengangkat & melihat porsi tiap SKU'
               }
             />
-          ) : (
-            <div className="bg-surface rounded-2xl border border-hairline p-6 flex-1">
-              <h2 className="font-display text-lg font-bold text-ink">
-                Komposisi Stok per Distributor ({suffix})
-              </h2>
-              <p className="text-xs text-ink-muted mb-4">
-                Pecahan SKU akhir di setiap gudang PDU
-              </p>
-              <div className="h-[270px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={stackedByPdu} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#52655C' }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 11, fill: '#64756D' }} axisLine={false} tickLine={false} tickFormatter={(v) => fmtCompact(v)} />
-                    <Tooltip
-                      formatter={(v: unknown, name: unknown) => [
-                        `${unit === 'karton' ? fmtDec(Number(v), 2) : fmtInt(Number(v))} ${suffix}`,
-                        PRODUCT_MAP[String(name)]?.displayName || String(name),
-                      ]}
-                      contentStyle={{
-                        backgroundColor: '#14261E',
-                        border: 'none',
-                        borderRadius: '8px',
-                        color: '#FFFFFF',
-                        fontSize: '12px',
-                      }}
-                    />
-                    {activeSkus.map((sku, idx) => (
-                      <Bar
-                        key={sku}
-                        dataKey={sku}
-                        stackId="a"
-                        fill={PRODUCT_MAP[sku]?.color || '#64748B'}
-                        radius={idx === activeSkus.length - 1 ? [6, 6, 0, 0] : [0, 0, 0, 0]}
-                        barSize={38}
-                        animationDuration={720}
-                      />
-                    ))}
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="flex flex-wrap items-center gap-4 mt-4 pt-3 border-t border-divider">
-                {activeSkus.map((sku) => (
-                  <span key={sku} className="inline-flex items-center gap-1.5 text-xs text-ink-soft">
-                    <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: PRODUCT_MAP[sku]?.color || '#64748B' }} />
-                    {PRODUCT_MAP[sku]?.displayName || sku}
-                  </span>
-                ))}
-              </div>
-            </div>
           )}
         </div>
 
@@ -679,41 +608,79 @@ export default function StockView({ metrics, unit }: StockViewProps) {
         </div>
       </div>
 
-      {/* Ketahanan Stok (Est. Bulan Stok) if Sales Velocity Exists */}
+      {/* Ketahanan Stok (Tanggal Perkiraan Habis & Saran Tambah) */}
       {filteredKetahananItems.length > 0 && (
         <div
           className="report-reveal bg-surface rounded-2xl border border-hairline p-6"
           style={{ ['--reveal-delay' as string]: '260ms' }}
         >
-          <h2 className="font-display text-lg font-bold text-ink mb-1">
-            Estimasi Ketahanan Stok per SKU
-          </h2>
+          <div className="flex items-center gap-2 mb-1">
+            <CalendarClock className="w-4 h-4 text-accent-text" />
+            <h2 className="font-display text-lg font-bold text-ink">
+              Perkiraan Tanggal Stok Habis &amp; Saran Tambah
+            </h2>
+          </div>
           <p className="text-xs text-ink-muted mb-4">
-            Dihitung dari stok akhir dibagi rata-rata penjualan bulanan yang terdata
+            Dihitung dari sisa stok dibanding rata-rata penjualan bulanan (target stok aman 2 bulan)
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredKetahananItems.map((p) => {
               const avg = avgMonthlySalesBySku[p.kode] || 0;
-              const monthsCover = avg > 0 ? p.stockLatestPcs / avg : 0;
-              const low = monthsCover < 0.7;
+              const isiKarton = PRODUCT_MAP[p.kode]?.isiKarton || 288;
+              const est = estimateStockoutInfo(p.stockLatestPcs, avg, isiKarton);
+              const tone = est.isCritical
+                ? {
+                    card: 'bg-[#FEF2F2] border-[#FCA5A5] dark:bg-red-950/35 dark:border-red-500/45',
+                    text: 'text-[#DC2626] dark:text-red-300',
+                    pill: 'bg-[#DC2626] text-white',
+                  }
+                : est.isWarning
+                ? {
+                    card: 'bg-[#FFFBEB] border-[#FCD34D] dark:bg-amber-950/35 dark:border-amber-500/45',
+                    text: 'text-[#B45309] dark:text-amber-300',
+                    pill: 'bg-[#D97706] text-white',
+                  }
+                : {
+                    card: 'bg-surface-soft border-hairline',
+                    text: 'text-accent-text',
+                    pill: 'bg-accent text-on-accent',
+                  };
               return (
                 <div
                   key={p.kode}
-                  className={`report-card-3d rounded-xl border p-4 ${
-                    low
-                      ? 'bg-[#FEF2F2] border-[#FCA5A5] dark:bg-red-950/35 dark:border-red-500/45'
-                      : 'bg-surface-soft border-hairline'
-                  }`}
+                  className={`report-card-3d rounded-xl border p-4 space-y-2 ${tone.card}`}
                 >
-                  <p className="text-xs font-semibold text-ink-soft">
-                    {p.displayName} <span className="text-ink-muted font-normal">· {getSkuCategoryLabel(p.kode)}</span>
-                  </p>
-                  <p className={`stat-val-3d font-num text-2xl font-bold mt-1 ${low ? 'text-[#DC2626]' : 'text-accent-text'}`}>
-                    {fmtDec(monthsCover, 1)} <span className="text-xs font-medium">bulan</span>
-                  </p>
-                  <p className="text-[11px] text-ink-muted font-num mt-1">
-                    Stok {fmtInt(p.stockLatestPcs)} PCS · Rata-rata {fmtInt(avg)}/bln
-                  </p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs font-bold text-ink leading-snug">
+                      {p.displayName}
+                      <span className="block text-[10.5px] text-ink-muted font-normal">
+                        {getSkuCategoryLabel(p.kode)}
+                      </span>
+                    </p>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${tone.pill}`}>
+                      {est.isCritical ? 'Segera Pesan' : est.isWarning ? 'Waspada' : 'Aman'}
+                    </span>
+                  </div>
+                  <div>
+                    <p className={`stat-val-3d font-display text-lg font-extrabold leading-tight ${tone.text}`}>
+                      Habis {est.estimatedDateLabel}
+                    </p>
+                    <p className="text-[11px] text-ink-soft font-num mt-0.5">
+                      Cukup ±{est.daysCover} hari ({fmtDec(est.monthsCover, 1)} bln)
+                    </p>
+                  </div>
+                  <div className="pt-2 border-t border-black/5 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-ink-muted font-num">
+                      Stok {fmtInt(p.stockLatestPcs)} PCS
+                    </span>
+                    {est.suggestedAddKarton > 0 ? (
+                      <span className={`font-num font-bold ${tone.text}`}>
+                        Saran tambah +{fmtInt(est.suggestedAddKarton)} Ktn
+                      </span>
+                    ) : (
+                      <span className="font-semibold text-accent-text">Stok masih aman</span>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -721,8 +688,8 @@ export default function StockView({ metrics, unit }: StockViewProps) {
         </div>
       )}
 
-      {/* Automated Stock Reconciliation & Retur/Rusak/ED Audit Panel */}
-      <StockReconciliationPanel metrics={metrics} />
+      {/* Automated Stock Reconciliation & Retur/Rusak/ED Audit Panel — hidden during Presentation Mode */}
+      {!presentationMode && <StockReconciliationPanel metrics={metrics} />}
 
       {/* Visual Unit Conversion Cards (NO TABLE!) */}
       <div
@@ -733,7 +700,7 @@ export default function StockView({ metrics, unit }: StockViewProps) {
           <div className="flex items-center gap-2">
             <Package className="w-4 h-4 text-accent-text" />
             <h2 className="font-display text-lg font-bold text-ink">
-              Kartu Konversi Satuan Asli → Standar
+              Rincian Perubahan Satuan ke PCS / Karton
             </h2>
           </div>
           <span className="text-xs text-ink-muted font-num">
@@ -741,7 +708,7 @@ export default function StockView({ metrics, unit }: StockViewProps) {
           </span>
         </div>
         <p className="text-xs text-ink-muted mb-4">
-          Transparansi penyeragaman satuan dari file asli tiap distributor
+          Menunjukkan cara satuan asli dari file distributor diubah menjadi satuan seragam
         </p>
 
         {conversionCards.length === 0 ? (

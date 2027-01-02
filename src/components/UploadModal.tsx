@@ -16,6 +16,7 @@ import {
   Lock,
   Unlock,
   Database,
+  History,
 } from 'lucide-react';
 import {
   BackupEnvelope,
@@ -25,6 +26,7 @@ import {
   PduId,
   ProductAliasRule,
   UnitOverrideRule,
+  UploadedFileRecord,
   UploadParseResult,
 } from '../types/data';
 import { PDU_MAP, PDU_PROFILES, PRODUCT_MAP, PRODUCT_MASTER } from '../data/masterData';
@@ -36,8 +38,20 @@ import {
   parseExcelFile,
 } from '../lib/excelParser';
 import { MONTH_NAMES_ID } from '../lib/analytics';
-import { exportBackupJson, parseBackupJsonFile } from '../lib/storage';
+import {
+  clearArchivedExcelFiles,
+  deleteArchivedExcelFile,
+  downloadArchivedExcelFile,
+  exportBackupJson,
+  loadUploadHistory,
+  parseBackupJsonFile,
+  saveUploadedFileArchive,
+} from '../lib/storage';
 import { auditSingleStockList } from '../lib/stockReconciliation';
+import UploadHistoryPanel, {
+  computeLatestRecordIds,
+  formatUploadTime,
+} from './UploadHistoryPanel';
 
 interface PreviewEntry {
   id: string;
@@ -101,12 +115,13 @@ export default function UploadModal({
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const masterOutletInputRef = useRef<HTMLInputElement | null>(null);
   const masterUnitInputRef = useRef<HTMLInputElement | null>(null);
-  const [modalTab, setModalTab] = useState<'upload' | 'master' | 'rules'>('upload');
+  const [modalTab, setModalTab] = useState<'upload' | 'history' | 'master' | 'rules'>('upload');
   const [targetPdu, setTargetPdu] = useState<PduId | 'auto'>(initialPdu || 'auto');
   const [forcedKind, setForcedKind] = useState<ForcedFileKind>('auto');
   const [dragging, setDragging] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [previewList, setPreviewList] = useState<PreviewEntry[]>([]);
+  const [uploadHistory, setUploadHistory] = useState<UploadedFileRecord[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [aliasDrafts, setAliasDrafts] = useState<Record<string, string>>({});
@@ -135,12 +150,15 @@ export default function UploadModal({
       ? checklistYm
       : availableChecklistYms[0] || 202611;
 
+  const latestHistoryIds = useMemo(() => computeLatestRecordIds(uploadHistory), [uploadHistory]);
+
   useEffect(() => {
     if (isOpen) {
       setTargetPdu(initialPdu || 'auto');
       setErrorMsg(null);
       setInfoMsg(null);
       setModalTab('upload');
+      loadUploadHistory().then(setUploadHistory);
     }
   }, [isOpen, initialPdu]);
 
@@ -218,9 +236,28 @@ export default function UploadModal({
         entries: res.resmiOutlets,
       };
       onSaveMasterOutlets(nextStore);
-      setInfoMsg(`Master Outlet Resmi (${res.resmiOutlets.length} outlet) berhasil diunggah & dikunci.`);
+      const updatedHist = await saveUploadedFileArchive(
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          fileName: file.name,
+          fileSize: file.size,
+          uploadedAt: nextStore.uploadedAt,
+          kind: 'master-resmi',
+          targetPdus: [],
+          periods: [],
+          salesRows: 0,
+          stockRows: 0,
+          sellingInRows: 0,
+          masterRows: res.resmiOutlets.length,
+          sheetsSummary: res.sheetsFound,
+          hasFileBlob: false,
+        },
+        file
+      );
+      setUploadHistory(updatedHist);
+      setInfoMsg(`Daftar Toko Resmi (${res.resmiOutlets.length} toko) berhasil diunggah, dikunci & disimpan.`);
     } catch {
-      setErrorMsg('Gagal membaca file Master Outlet Resmi.');
+      setErrorMsg('Gagal membaca file Daftar Toko Resmi.');
     } finally {
       setParsing(false);
       if (masterOutletInputRef.current) masterOutletInputRef.current.value = '';
@@ -253,7 +290,26 @@ export default function UploadModal({
         entries: res.masterProductUnits,
       };
       onSaveMasterProductUnits(nextStore);
-      setInfoMsg(`Master Produk & Satuan (${res.masterProductUnits.length} SKU) berhasil diunggah & dikunci.`);
+      const updatedHist = await saveUploadedFileArchive(
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          fileName: file.name,
+          fileSize: file.size,
+          uploadedAt: nextStore.uploadedAt,
+          kind: 'master-satuan',
+          targetPdus: [],
+          periods: [],
+          salesRows: 0,
+          stockRows: 0,
+          sellingInRows: 0,
+          masterRows: res.masterProductUnits.length,
+          sheetsSummary: res.sheetsFound,
+          hasFileBlob: false,
+        },
+        file
+      );
+      setUploadHistory(updatedHist);
+      setInfoMsg(`Master Produk & Satuan (${res.masterProductUnits.length} SKU) berhasil diunggah, dikunci & diarsipkan.`);
     } catch {
       setErrorMsg('Gagal membaca file Master Produk & Satuan.');
     } finally {
@@ -366,55 +422,117 @@ export default function UploadModal({
     }
   };
 
-  const handleCommitAll = () => {
+  const handleCommitAll = async () => {
     const stockTouchedPdus: PduId[] = [];
     for (const entry of previewList) {
       const p = entry.parsed;
       const activePdu = getActivePdu(entry);
+      const touchedForRecord = new Set<PduId>();
 
-      if (p.fileKind === 'master-resmi' && p.resmiOutlets && p.resmiOutlets.length > 0) {
+      if (p.resmiOutlets && p.resmiOutlets.length > 0) {
         onSaveMasterOutlets({
           locked: true,
           fileName: p.fileName,
           uploadedAt: new Date().toISOString(),
           entries: p.resmiOutlets,
         });
-        continue;
       }
 
-      if (p.fileKind === 'master-satuan' && p.masterProductUnits && p.masterProductUnits.length > 0) {
+      if (p.masterProductUnits && p.masterProductUnits.length > 0) {
         onSaveMasterProductUnits({
           locked: true,
           fileName: p.fileName,
           uploadedAt: new Date().toISOString(),
           entries: p.masterProductUnits,
         });
-        continue;
       }
 
-      if (p.fileKind === 'selling-in' && p.multiPduSellingIn && p.sellingIn && p.sellingIn.length > 0) {
-        const byPdu = new Map<PduId, typeof p.sellingIn>();
-        for (const row of p.sellingIn) {
-          const list = byPdu.get(row.pduId) || [];
-          list.push(row);
-          byPdu.set(row.pduId, list);
+      const hasTx = p.transactions.length > 0;
+      const hasStock = p.stock.length > 0;
+      const hasSi = Boolean(p.sellingIn && p.sellingIn.length > 0);
+
+      if (hasTx || hasStock || hasSi) {
+        if (p.multiPduSellingIn || p.multiPduTransactions || p.multiPduStock) {
+          const txByPdu = new Map<PduId, typeof p.transactions>();
+          const stockByPdu = new Map<PduId, typeof p.stock>();
+          const siByPdu = new Map<PduId, NonNullable<typeof p.sellingIn>>();
+
+          for (const row of p.transactions) {
+            const target = p.multiPduTransactions ? row.pduId : activePdu;
+            const list = txByPdu.get(target) || [];
+            list.push({ ...row, pduId: target });
+            txByPdu.set(target, list);
+            touchedForRecord.add(target);
+          }
+          for (const row of p.stock) {
+            const target = p.multiPduStock ? row.pduId : activePdu;
+            const list = stockByPdu.get(target) || [];
+            list.push({ ...row, pduId: target });
+            stockByPdu.set(target, list);
+            touchedForRecord.add(target);
+          }
+          for (const row of p.sellingIn || []) {
+            const target = p.multiPduSellingIn ? row.pduId : activePdu;
+            const list = siByPdu.get(target) || [];
+            list.push({ ...row, pduId: target });
+            siByPdu.set(target, list);
+            touchedForRecord.add(target);
+          }
+
+          for (const pduId of touchedForRecord) {
+            const pduTx = txByPdu.get(pduId) || [];
+            const pduStock = stockByPdu.get(pduId) || [];
+            const pduSi = siByPdu.get(pduId) || [];
+            onApplyUpload(pduId, {
+              ...p,
+              detectedPdu: pduId,
+              transactions: pduTx,
+              stock: pduStock,
+              sellingIn: pduSi,
+              salesRowsParsed: pduTx.length,
+              stockRowsParsed: pduStock.length,
+            });
+            if ((pduTx.length > 0 || pduStock.length > 0) && !stockTouchedPdus.includes(pduId)) {
+              stockTouchedPdus.push(pduId);
+            }
+          }
+        } else {
+          touchedForRecord.add(activePdu);
+          onApplyUpload(activePdu, p);
+          if (p.stockRowsParsed > 0 || p.salesRowsParsed > 0) {
+            if (!stockTouchedPdus.includes(activePdu)) stockTouchedPdus.push(activePdu);
+          }
         }
-        for (const [pduId, siRows] of byPdu.entries()) {
-          onApplyUpload(pduId, {
-            ...p,
-            detectedPdu: pduId,
-            sellingIn: siRows,
-            transactions: [],
-            stock: [],
-          });
-        }
-        continue;
       }
 
-      onApplyUpload(activePdu, p);
-      if (p.stockRowsParsed > 0 || p.salesRowsParsed > 0) {
-        if (!stockTouchedPdus.includes(activePdu)) stockTouchedPdus.push(activePdu);
-      }
+      // Archive original Excel file + metadata so user can compare new vs old filenames anytime
+      const recordKind: UploadedFileRecord['kind'] =
+        p.fileKind === 'unknown' ? 'pdu-sales-stock' : p.fileKind;
+      const periodLabels = Array.from(
+        new Set((p.detectedPeriods || []).map((dp) => formatYmLabel(dp.tahun * 100 + dp.bulanNo)))
+      );
+      const sheetSummaryLabels = (p.sheetSummaries || [])
+        .filter((s) => s.kind !== 'skipped')
+        .map((s) => `${s.sheetName} (${s.rowsParsed})`);
+      const updatedHistory = await saveUploadedFileArchive(
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          fileName: entry.file.name,
+          fileSize: entry.file.size,
+          uploadedAt: new Date().toISOString(),
+          kind: recordKind,
+          targetPdus: Array.from(touchedForRecord),
+          periods: periodLabels,
+          salesRows: p.transactions.length,
+          stockRows: p.stock.length,
+          sellingInRows: p.sellingIn?.length || 0,
+          masterRows: (p.resmiOutlets?.length || 0) + (p.masterProductUnits?.length || 0),
+          sheetsSummary: sheetSummaryLabels,
+          hasFileBlob: false,
+        },
+        entry.file
+      );
+      setUploadHistory(updatedHistory);
     }
     setPreviewList([]);
     setInfoMsg(null);
@@ -422,6 +540,23 @@ export default function UploadModal({
     if (stockTouchedPdus.length > 0 && onCommitComplete) {
       onCommitComplete(stockTouchedPdus);
     }
+  };
+
+  const handleDownloadArchivedFile = async (record: UploadedFileRecord) => {
+    const ok = await downloadArchivedExcelFile(record);
+    if (!ok) {
+      setErrorMsg('File Excel asli tidak tersedia di penyimpanan browser ini.');
+    }
+  };
+
+  const handleDeleteArchivedFile = async (id: string) => {
+    const next = await deleteArchivedExcelFile(id);
+    setUploadHistory(next);
+  };
+
+  const handleClearArchive = async () => {
+    await clearArchivedExcelFiles();
+    setUploadHistory([]);
   };
 
   const handleAddRule = () => {
@@ -487,10 +622,10 @@ export default function UploadModal({
         <div className="px-6 py-4 border-b border-hairline flex items-center justify-between gap-4">
           <div>
             <h2 className="font-display text-lg font-bold text-ink">
-              Pusat Upload & Konsolidasi 5 PDU
+              Upload Laporan Excel (5 Distributor)
             </h2>
             <p className="text-xs text-ink-muted">
-              Upload laporan mentah bulanan langsung di browser — periode & tahun dipisah otomatis
+              Upload laporan bulanan langsung di sini — bulan & tahun dipisah otomatis
             </p>
           </div>
           <button
@@ -516,6 +651,23 @@ export default function UploadModal({
               }`}
             >
               Upload Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalTab('history')}
+              className={`pb-3 text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                modalTab === 'history'
+                  ? 'border-accent-text text-accent-text'
+                  : 'border-transparent text-ink-muted hover:text-ink'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              File Tersimpan
+              {uploadHistory.length > 0 && (
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-accent-soft text-accent-text text-[10px] font-bold font-num">
+                  {uploadHistory.length}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -559,11 +711,11 @@ export default function UploadModal({
                   masterProductUnits
                 )
               }
-              title="Simpan cadangan seluruh data 5 PDU, master data, aturan satuan & alias produk ke file .json"
+              title="Simpan cadangan semua data 5 distributor, data acuan & aturan satuan ke file .json"
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#D4DDD8] text-ink text-xs font-semibold hover:border-accent-text hover:text-accent-text transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Archive className="w-3.5 h-3.5" />
-              Backup (.json)
+              Simpan Cadangan
             </button>
             <input
               ref={backupInputRef}
@@ -575,11 +727,11 @@ export default function UploadModal({
             <button
               type="button"
               onClick={() => backupInputRef.current?.click()}
-              title="Pulihkan snapshot dashboard dari file backup .json"
+              title="Pulihkan semua data dashboard dari file cadangan .json"
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#D4DDD8] text-ink text-xs font-semibold hover:border-accent-text hover:text-accent-text transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FolderUp className="w-3.5 h-3.5" />
-              Restore (.json)
+              Pulihkan Data
             </button>
             <button
               type="button"
@@ -607,8 +759,8 @@ export default function UploadModal({
                       { id: 'auto', label: 'Deteksi Otomatis' },
                       { id: 'pdu-sales-stock', label: 'Transaksi & Stok PDU' },
                       { id: 'selling-in', label: 'Selling-In (Faktur)' },
-                      { id: 'master-resmi', label: 'Master Outlet Resmi' },
-                      { id: 'master-satuan', label: 'Master Produk & Satuan' },
+                      { id: 'master-resmi', label: 'Daftar Toko Resmi' },
+                      { id: 'master-satuan', label: 'Daftar Satuan Produk' },
                     ] as const
                   ).map((k) => (
                     <button
@@ -686,7 +838,7 @@ export default function UploadModal({
                     : 'Tarik & lepas file Excel mentah ke sini (bisa 5 file sekaligus)'}
                 </p>
                 <p className="text-xs text-ink-muted mt-1">
-                  Mendukung laporan mentah Bina Mitra, Binaya, Bouty, Parama, DJS, Selling-In & Master Outlet Resmi
+                  Mendukung laporan mentah Bina Mitra, Binaya, Bouty, Parama, DJS, Selling-In &amp; Daftar Toko Resmi
                 </p>
                 <input
                   ref={fileInputRef}
@@ -774,8 +926,8 @@ export default function UploadModal({
                               >
                                 <option value="pdu-sales-stock">Transaksi & Stok PDU</option>
                                 <option value="selling-in">Selling-In (Faktur)</option>
-                                <option value="master-resmi">Master Outlet Resmi</option>
-                                <option value="master-satuan">Master Produk & Satuan</option>
+                                <option value="master-resmi">Daftar Toko Resmi</option>
+                                <option value="master-satuan">Daftar Satuan Produk</option>
                               </select>
                               {!p.multiPduSellingIn && p.fileKind !== 'master-satuan' && p.fileKind !== 'master-resmi' && (
                                 <>
@@ -845,14 +997,14 @@ export default function UploadModal({
                               )}
                               <span>
                                 <strong>
-                                  Audit Stok Otomatis ({stockAudit.matched}/{stockAudit.checked} cocok):
+                                  Cek Stok Otomatis ({stockAudit.matched}/{stockAudit.checked} cocok):
                                 </strong>{' '}
                                 {hasDiff
-                                  ? `Terdeteksi ${stockAudit.mismatches.length} selisih (${stockAudit.mismatches
+                                  ? `Ada ${stockAudit.mismatches.length} angka selisih (${stockAudit.mismatches
                                       .slice(0, 3)
                                       .map((m) => `${m.kodeProduk} ${m.selisihPcs > 0 ? '+' : ''}${m.selisihPcs}`)
-                                      .join(', ')} PCS) — layar rekonsiliasi otomatis akan terbuka setelah Anda menerapkan update ini.`
-                                  : 'Seluruh baris Stok Awal + Masuk − Keluar cocok 100% dengan stok akhir.'}
+                                      .join(', ')} PCS) — layar cek stok akan terbuka setelah Anda simpan.`
+                                  : 'Semua baris Stok Awal + Masuk − Keluar cocok 100% dengan stok akhir.'}
                               </span>
                             </div>
                           );
@@ -904,6 +1056,77 @@ export default function UploadModal({
                             </span>
                           )}
                         </div>
+
+                        {p.sheetSummaries && p.sheetSummaries.length > 1 && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="text-ink-muted font-medium mr-1">
+                              Sheet terbaca ({p.sheetSummaries.filter((s) => s.kind !== 'skipped').length}/{p.sheetSummaries.length}):
+                            </span>
+                            {p.sheetSummaries.map((ss) => {
+                              const labelMap: Record<typeof ss.kind, string> = {
+                                'selling-in': 'Selling-In',
+                                'selling-out': 'Selling-Out',
+                                stock: 'Stok',
+                                'master-resmi': 'Outlet Resmi',
+                                'master-satuan': 'Master Satuan',
+                                skipped: 'Dilewati',
+                              };
+                              const styleMap: Record<typeof ss.kind, string> = {
+                                'selling-in': 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]',
+                                'selling-out': 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]',
+                                stock: 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]',
+                                'master-resmi': 'bg-[#F5F3FF] text-[#5B21B6] border-[#DDD6FE]',
+                                'master-satuan': 'bg-[#F0FDFA] text-[#0F766E] border-[#99F6E4]',
+                                skipped: 'bg-surface-soft text-ink-muted border-hairline',
+                              };
+                              return (
+                                <span
+                                  key={`${entry.id}-sh-${ss.sheetName}`}
+                                  title={ss.note || `${labelMap[ss.kind]}: ${ss.rowsParsed} baris`}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold font-num border ${styleMap[ss.kind]}`}
+                                >
+                                  {ss.sheetName}: {labelMap[ss.kind]}
+                                  {ss.kind !== 'skipped' ? ` (${ss.rowsParsed})` : ''}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {p.multiPduSellingIn && p.sellingIn && p.sellingIn.length > 0 && (() => {
+                          const byPdu = new Map<PduId, { rows: number; karton: number }>();
+                          for (const si of p.sellingIn) {
+                            const prev = byPdu.get(si.pduId) || { rows: 0, karton: 0 };
+                            prev.rows += 1;
+                            prev.karton += si.karton;
+                            byPdu.set(si.pduId, prev);
+                          }
+                          return (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="text-ink-muted font-medium mr-1">
+                                Pembagian per PDU:
+                              </span>
+                              {PDU_PROFILES.map((prof) => {
+                                const info = byPdu.get(prof.id);
+                                return (
+                                  <span
+                                    key={`${entry.id}-si-${prof.id}`}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold font-num border ${
+                                      info
+                                        ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
+                                        : 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]'
+                                    }`}
+                                  >
+                                    {prof.nama}:{' '}
+                                    {info
+                                      ? `${info.rows} brs (${info.karton.toFixed(1).replace('.', ',')} Ktn)`
+                                      : 'kosong'}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
 
                         {/* 1-Click Product Alias Mapping for unrecognized product names */}
                         {p.unknownProducts.length > 0 && (
@@ -1038,9 +1261,17 @@ export default function UploadModal({
                       >
                         <div>
                           <p className="text-xs font-bold text-ink truncate">{p.shortName}</p>
-                          <p className="text-[10px] text-ink-muted mt-0.5 truncate">
-                            {d.source === 'uploaded' ? 'File Upload' : 'Snapshot Awal'}
+                          <p
+                            title={d.fileName || 'Data Awal'}
+                            className="text-[10px] text-ink-muted mt-0.5 truncate"
+                          >
+                            {d.source === 'uploaded' && d.fileName ? d.fileName : 'Data Awal'}
                           </p>
+                          {d.source === 'uploaded' && d.uploadedAt && (
+                            <p className="text-[9px] text-ink-muted/80 font-num truncate">
+                              {formatUploadTime(d.uploadedAt)}
+                            </p>
+                          )}
                         </div>
                         <span
                           className={`mt-2 inline-block px-2 py-0.5 rounded-md border text-[10px] font-semibold text-center ${badgeStyle}`}
@@ -1052,11 +1283,66 @@ export default function UploadModal({
                   })}
                 </div>
               </div>
+
+              {/* Quick glimpse of recently saved Excel files so user can verify old vs new filename */}
+              {uploadHistory.length > 0 && (
+                <div className="pt-1 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-ink">
+                      File Excel Terakhir Disimpan
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setModalTab('history')}
+                      className="text-[11px] font-semibold text-accent-text hover:underline cursor-pointer"
+                    >
+                      Lihat semua ({uploadHistory.length}) →
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {uploadHistory.slice(0, 3).map((rec) => {
+                      const isLatest = latestHistoryIds.has(rec.id);
+                      return (
+                        <div
+                          key={rec.id}
+                          className="rounded-lg border border-hairline bg-surface-soft px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="min-w-0 flex-1 flex items-center gap-2">
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                            <span className="font-semibold text-ink truncate">
+                              {rec.fileName}
+                            </span>
+                            <span
+                              className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                isLatest
+                                  ? 'bg-[#ECFDF5] text-[#065F46] border-[#6EE7B7]'
+                                  : 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
+                              }`}
+                            >
+                              {isLatest ? 'Terbaru' : 'Lama'}
+                            </span>
+                          </div>
+                          <span className="text-ink-muted font-num shrink-0">
+                            {formatUploadTime(rec.uploadedAt)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </>
+          ) : modalTab === 'history' ? (
+            <UploadHistoryPanel
+              records={uploadHistory}
+              onDownload={handleDownloadArchivedFile}
+              onDelete={handleDeleteArchivedFile}
+              onClearAll={handleClearArchive}
+            />
           ) : modalTab === 'master' ? (
             <div className="space-y-4">
               <p className="text-xs text-ink-soft">
-                Unggah & kunci data referensi utama agar perhitungan <strong>Gap Resmi</strong> dan <strong>konversi satuan (PCS/Karton)</strong> selalu konsisten di 5 distributor.
+                Upload & kunci daftar acuan agar hitungan <strong>toko belum beli</strong> dan <strong>satuan (PCS/Karton)</strong> selalu sama di 5 distributor.
               </p>
 
               {errorMsg && (
@@ -1078,7 +1364,7 @@ export default function UploadModal({
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-display text-sm font-bold text-ink">
-                        Master Outlet Resmi (5 Distributor)
+                        Daftar Toko Resmi (5 Distributor)
                       </h3>
                       {masterOutlets?.locked ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-[10px] font-bold">
@@ -1091,7 +1377,7 @@ export default function UploadModal({
                       )}
                     </div>
                     <p className="text-xs text-ink-muted mt-1">
-                      Mengunci daftar outlet resmi terdaftar untuk perhitungan Cakupan (%) & Gap Resmi tiap PDU dan kota.
+                      Mengunci daftar toko resmi agar perhitungan jangkauan (%) dan toko yang belum beli selalu tepat.
                     </p>
                   </div>
                 </div>
@@ -1149,7 +1435,7 @@ export default function UploadModal({
                       type="button"
                       onClick={() => {
                         onSaveMasterOutlets(null);
-                        setInfoMsg('Kunci Master Outlet Resmi dibuka.');
+                        setInfoMsg('Kunci Daftar Toko Resmi dibuka.');
                       }}
                       className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-semibold text-ink-muted hover:text-[#DC2626] cursor-pointer"
                     >
@@ -1390,7 +1676,7 @@ export default function UploadModal({
             className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-[#DC2626] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Reset ke Snapshot Awal
+            Kembalikan ke Data Awal
           </button>
 
           <div className="flex items-center gap-2">

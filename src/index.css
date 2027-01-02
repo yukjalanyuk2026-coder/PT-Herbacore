@@ -344,8 +344,8 @@
     scale(calc(var(--tilt-scale, 1) * var(--press-scale, 1)));
   box-shadow: 0 3px 0 0 var(--theme-shadow-tint),
     0 8px 18px -10px var(--theme-shadow-tint);
-  transition: transform 0.48s cubic-bezier(0.22, 1.32, 0.36, 1),
-    box-shadow 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.3s cubic-bezier(0.22, 1, 0.36, 1),
     border-color 0.22s ease,
     background-color 0.24s ease;
   will-change: transform, box-shadow;
@@ -358,9 +358,9 @@
 
 .report-card-3d[data-tilting='true'],
 .report-card-3d-subtle[data-tilting='true'] {
-  transition: transform 0.07s linear,
-    box-shadow 0.16s ease-out,
-    border-color 0.18s ease;
+  transition: transform 0.1s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.18s ease-out,
+    border-color 0.2s ease;
   z-index: 6;
 }
 
@@ -484,50 +484,79 @@
   z-index: 2;
   display: block;
   transform: translate3d(0, 0, 0) scale(1);
-  transition: transform 0.38s cubic-bezier(0.22, 1.32, 0.36, 1),
-    text-shadow 0.24s ease;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    text-shadow 0.24s ease,
+    color 0.22s ease;
   will-change: transform;
 }
 
 .report-card-3d[data-tilting='true'] .stat-val-3d,
 .report-card-3d-subtle[data-tilting='true'] .stat-val-3d {
-  transition: transform 0.08s linear;
-  transform: translate3d(var(--tilt-px, 0px), calc(var(--tilt-py, 0px) - 2px), 0) scale(1.035);
+  transition: transform 0.1s cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translate3d(var(--tilt-px, 0px), calc(var(--tilt-py, 0px) - 1.5px), 0) scale(1.022);
 }
 
 .report-card-3d[data-pressing='true'] .stat-val-3d,
 .report-card-3d-subtle[data-pressing='true'] .stat-val-3d {
   transition: transform 0.08s ease;
-  transform: translate3d(0, 1px, 0) scale(0.975);
+  transform: translate3d(0, 1px, 0) scale(0.98);
 }
 
-/* Interactive dark KPI tiles inside Hero Banner */
+/* Interactive dark KPI tiles inside Hero Banner with refined sheen sweep */
 .hero-stat-3d {
   position: relative;
+  overflow: hidden;
   padding: 0.875rem 1rem;
   margin: -0.5rem -0.625rem;
   border-radius: 0.875rem;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.07);
   background: rgba(255, 255, 255, 0.025);
-  transition: transform 0.32s cubic-bezier(0.22, 1.32, 0.36, 1),
-    background-color 0.22s ease,
-    border-color 0.22s ease,
-    box-shadow 0.28s ease;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.26s ease,
+    border-color 0.26s ease,
+    box-shadow 0.32s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
 
+.hero-stat-3d::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(
+    112deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.09) 46%,
+    rgba(52, 211, 153, 0.16) 54%,
+    transparent 76%
+  );
+  transform: translateX(-125%);
+  transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .hero-stat-3d:hover {
-  transform: perspective(640px) translate3d(0, -4px, 0) rotateX(4deg) scale(1.028);
-  background: rgba(255, 255, 255, 0.075);
-  border-color: rgba(52, 211, 153, 0.38);
-  box-shadow: 0 14px 26px -10px rgba(0, 0, 0, 0.48),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transform: perspective(680px) translate3d(0, -3px, 0) rotateX(2.2deg) scale(1.018);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(52, 211, 153, 0.44);
+  box-shadow: 0 14px 28px -12px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(52, 211, 153, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.hero-stat-3d:hover::after {
+  transform: translateX(125%);
+}
+
+.hero-stat-3d:hover .stat-val-3d {
+  transform: translate3d(0, -1.5px, 0) scale(1.018);
+  text-shadow: 0 4px 16px rgba(52, 211, 153, 0.24);
 }
 
 .hero-stat-3d:active {
-  transition: transform 0.08s ease;
-  transform: perspective(640px) translate3d(0, 1px, 0) scale(0.972);
-  background: rgba(52, 211, 153, 0.12);
+  transition: transform 0.09s ease;
+  transform: perspective(680px) translate3d(0, 1px, 0) scale(0.98);
+  background: rgba(52, 211, 153, 0.13);
 }
 
 .report-hero-shimmer {
@@ -735,12 +764,149 @@
     opacity 0.3s ease;
 }
 
+/* Smooth metric card update & filter transition (backwards fill-mode keeps :hover instantly responsive) */
+@keyframes metric-card-refresh-a {
+  0% {
+    opacity: 0.78;
+    translate: 0 4px;
+    scale: 0.995;
+    border-color: var(--theme-accent-border);
+  }
+  100% {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes metric-card-refresh-b {
+  0% {
+    opacity: 0.78;
+    translate: 0 4px;
+    scale: 0.995;
+    border-color: var(--theme-accent-border);
+  }
+  100% {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes hero-metric-refresh-a {
+  0% {
+    opacity: 0.74;
+    translate: 0 4px;
+  }
+  100% {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes hero-metric-refresh-b {
+  0% {
+    opacity: 0.74;
+    translate: 0 4px;
+  }
+  100% {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes hero-sheen-sweep-a {
+  0% {
+    transform: translateX(-125%);
+  }
+  100% {
+    transform: translateX(125%);
+  }
+}
+
+@keyframes hero-sheen-sweep-b {
+  0% {
+    transform: translateX(-125%);
+  }
+  100% {
+    transform: translateX(125%);
+  }
+}
+
+@keyframes metric-text-fade-a {
+  0% {
+    opacity: 0.5;
+    translate: 0 3px;
+  }
+  100% {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes metric-text-fade-b {
+  0% {
+    opacity: 0.5;
+    translate: 0 3px;
+  }
+  100% {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.metric-update-a {
+  animation: metric-card-refresh-a 0.44s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: var(--metric-delay, 0ms);
+}
+
+.metric-update-b {
+  animation: metric-card-refresh-b 0.44s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: var(--metric-delay, 0ms);
+}
+
+.hero-metric-update-a {
+  animation: hero-metric-refresh-a 0.44s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: var(--metric-delay, 0ms);
+}
+
+.hero-metric-update-b {
+  animation: hero-metric-refresh-b 0.44s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: var(--metric-delay, 0ms);
+}
+
+.hero-stat-3d.hero-metric-update-a::after {
+  animation: hero-sheen-sweep-a 0.68s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: var(--metric-delay, 0ms);
+}
+
+.hero-stat-3d.hero-metric-update-b::after {
+  animation: hero-sheen-sweep-b 0.68s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: var(--metric-delay, 0ms);
+}
+
+.metric-text-fade-a {
+  animation: metric-text-fade-a 0.34s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.metric-text-fade-b {
+  animation: metric-text-fade-b 0.34s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .period-transition-a .recharts-responsive-container,
   .period-transition-a [data-chart-stage='true'],
   .period-transition-b .recharts-responsive-container,
   .period-transition-b [data-chart-stage='true'],
-  .period-strip-enter {
-    animation: none;
+  .period-strip-enter,
+  .metric-update-a,
+  .metric-update-b,
+  .hero-metric-update-a,
+  .hero-metric-update-b,
+  .hero-stat-3d::after,
+  .metric-text-fade-a,
+  .metric-text-fade-b {
+    animation: none !important;
+    transition: none !important;
   }
 }

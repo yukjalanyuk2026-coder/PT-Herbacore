@@ -103,15 +103,14 @@ export default function PostUploadAuditModal({
     scopedPdu === 'all'
       ? 'Semua 5 PDU'
       : uploadedPdus.map((id) => PDU_MAP[id]?.shortName || id).join(', ');
-  const isAllClean =
-    equationTotals.mismatchCount === 0 && equationTotals.carryOverMismatchCount === 0;
+  const isAllClean = equationTotals.mismatchCount === 0;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
-      aria-label="Layar Rekonsiliasi & Audit Selisih Stok"
+      aria-label="Layar Cek Kecocokan Stok"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -136,11 +135,11 @@ export default function PostUploadAuditModal({
             <div className="min-w-0">
               <h2 className="font-display text-base sm:text-lg font-bold text-ink leading-snug">
                 {mode === 'upload'
-                  ? 'Excel Berhasil Diperbarui — Audit Selisih Stok Otomatis'
-                  : 'Rekonsiliasi & Audit Selisih Stok (Awal + Masuk − Keluar)'}
+                  ? 'Excel Berhasil Diperbarui — Cek Stok Otomatis'
+                  : 'Cek Kecocokan Stok (Awal + Masuk − Keluar)'}
               </h2>
               <p className="text-xs text-ink-muted mt-0.5 truncate">
-                Cakupan: <strong className="text-ink">{pduNames}</strong> · Cek otomatis hasil hitungan vs stok akhir tercatat
+                Data: <strong className="text-ink">{pduNames}</strong> · Bandingkan hasil hitungan dengan stok akhir tercatat
               </p>
             </div>
           </div>
@@ -199,8 +198,8 @@ export default function PostUploadAuditModal({
                   )}
                   <span className="font-display text-sm font-bold text-ink">
                     {isAllClean
-                      ? `Seluruh ${fmtInt(equationTotals.rows)} baris stok cocok 100%`
-                      : `Terdeteksi ${fmtInt(equationTotals.mismatchCount)} selisih mutasi & ${fmtInt(equationTotals.carryOverMismatchCount)} selisih sambungan bulan`}
+                      ? `Seluruh ${fmtInt(equationTotals.rows)} baris stok cocok (0 PCS)`
+                      : `${fmtInt(equationTotals.mismatchCount)} baris stok tidak cocok (selisih bersih ${equationTotals.selisihBersih > 0 ? '+' : ''}${fmtInt(equationTotals.selisihBersih)} PCS)`}
                   </span>
                 </div>
                 <span className="text-[11px] font-semibold font-num text-ink-soft">
@@ -262,7 +261,7 @@ export default function PostUploadAuditModal({
         {/* Sticky Footer Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 py-3.5 bg-surface border-t border-hairline shrink-0">
           <p className="text-[11px] text-ink-muted">
-            Catatan Retur, Rusak, ED, atau Opname langsung tersimpan dan otomatis disinkronkan ke menu Stok.
+            Catatan Retur, Rusak, ED, atau Penyesuaian langsung tersimpan dan otomatis muncul di menu Stok.
           </p>
           <div className="flex items-center gap-2">
             <button

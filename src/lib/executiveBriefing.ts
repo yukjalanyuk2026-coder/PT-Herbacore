@@ -178,20 +178,20 @@ export function buildExecutiveBriefing(
     const gapKtn = metrics.selisihSiPduKarton;
     leadParts.push(
       gapKtn >= 0
-        ? `Nilai **Selling-In Netto** mencapai **${fmtRupiahCompact(metrics.totalSellingInNetto)}** (${fmtDec(metrics.totalSellingInKarton, 1)} Ktn), masih lebih tinggi **+${fmtDec(gapKtn, 1)} Ktn** dari realisasi keluar sehingga pasokan perlu dikawal agar terserap.`
-        : `Nilai **Selling-In Netto** mencapai **${fmtRupiahCompact(metrics.totalSellingInNetto)}** dengan serapan pasar kuat — realisasi keluar melampaui pasokan masuk sebesar **${fmtDec(Math.abs(gapKtn), 1)} Ktn**.`
+        ? `Nilai **barang masuk ke distributor** mencapai **${fmtRupiahCompact(metrics.totalSellingInNetto)}** (${fmtDec(metrics.totalSellingInKarton, 1)} Ktn), masih lebih banyak **+${fmtDec(gapKtn, 1)} Ktn** dari penjualan keluar sehingga stok perlu terus didorong.`
+        : `Nilai **barang masuk ke distributor** mencapai **${fmtRupiahCompact(metrics.totalSellingInNetto)}** dan penjualan sangat lancar — barang terjual melebihi barang masuk sebesar **${fmtDec(Math.abs(gapKtn), 1)} Ktn**.`
     );
   }
 
   const leadExtraParts: string[] = [];
   if (topPdu && selectedPdu === 'all') {
     leadExtraParts.push(
-      `Kontributor volume terbesar adalah **${topPdu.nama}** dengan porsi **${fmtPct(topPduShare, 1)}** (${fmtQty(topPdu.pcs, topPdu.ktn, unit)}).`
+      `Penyumbang penjualan terbesar adalah **${topPdu.nama}** sebesar **${fmtPct(topPduShare, 1)}** (${fmtQty(topPdu.pcs, topPdu.ktn, unit)}).`
     );
   }
   if (missingSalesPdus.length > 0 && selectedPdu === 'all') {
     leadExtraParts.push(
-      `Catatan kelengkapan: laporan transaksi untuk **${missingSalesPdus.join(', ')}** belum tersedia sehingga angka regional belum mencerminkan penuh 5 distributor.`
+      `Catatan: laporan penjualan **${missingSalesPdus.join(', ')}** belum masuk sehingga total belum mewakili seluruh 5 distributor.`
     );
   }
 
@@ -200,16 +200,16 @@ export function buildExecutiveBriefing(
     momPct === null ? 'info' : momPct >= 0 ? 'positif' : momPct < -15 ? 'kritis' : 'waspada';
   const p1Metric =
     momPct !== null
-      ? `${momPct >= 0 ? '+' : ''}${fmtPct(momPct, 1)} MoM`
+      ? `${momPct >= 0 ? '+' : ''}${fmtPct(momPct, 1)} vs bln lalu`
       : metrics.totalRealisasiPcs > 0
       ? totalSalesStr
       : 'Menunggu Data';
   const p1Narrative =
     latestMonth && prevMonth && momPct !== null
-      ? `Penjualan **${latestMonth.bulan}** (${fmtQty(latestMonth.realisasiPcs, latestMonth.realisasiKarton, unit)}) bergerak **${momPct >= 0 ? 'naik' : 'turun'} ${fmtPct(Math.abs(momPct), 1)}** dibanding ${prevMonth.bulan}.`
+      ? `Penjualan **${latestMonth.bulan}** (${fmtQty(latestMonth.realisasiPcs, latestMonth.realisasiKarton, unit)}) **${momPct >= 0 ? 'naik' : 'turun'} ${fmtPct(Math.abs(momPct), 1)}** dibanding ${prevMonth.bulan}.`
       : metrics.totalRealisasiPcs > 0
-      ? `Akumulasi realisasi mencapai **${totalSalesStr}** dari **${fmtInt(metrics.outletTransaksi)}** outlet bertransaksi.`
-      : `Unggah file transaksi Excel PDU untuk menghitung laju pertumbuhan bulanan dan perbandingan Selling-In.`;
+      ? `Total penjualan mencapai **${totalSalesStr}** dari **${fmtInt(metrics.outletTransaksi)}** toko yang belanja.`
+      : `Upload file Excel penjualan distributor untuk melihat naik-turun tiap bulan.`;
   const p1Extra = peakMonth
     ? `Puncak terjadi di **${peakMonth.bulan}** (${fmtQty(peakMonth.realisasiPcs, peakMonth.realisasiKarton, unit)})${
         lowMonth && lowMonth.bulanNo !== peakMonth.bulanNo
@@ -256,30 +256,30 @@ export function buildExecutiveBriefing(
     metrics.coveragePct !== null ? fmtPct(metrics.coveragePct, 1) : `${fmtInt(metrics.outletTransaksi)} outlet`;
   const p3Narrative =
     worstCity
-      ? `Cakupan terendah ada di **${worstCity.kota}** (**${fmtPct(worstCity.coveragePct, 1)}**) — menjadi ruang ekspansi terbesar untuk kunjungan salesman.`
+      ? `Jangkauan terendah ada di **${worstCity.kota}** (**${fmtPct(worstCity.coveragePct, 1)}**) — paling berpeluang untuk ditambah kunjungan sales.`
       : metrics.coveragePct !== null
-      ? `Cakupan mencapai **${fmtInt(metrics.outletTransaksi)}** dari **${fmtInt(metrics.outletResmi)}** outlet resmi (**${fmtPct(metrics.coveragePct, 1)}**).`
-      : `Tercatat **${fmtInt(metrics.outletTransaksi)}** outlet bertransaksi tanpa database pembanding outlet resmi.`;
+      ? `Jangkauan mencapai **${fmtInt(metrics.outletTransaksi)}** dari **${fmtInt(metrics.outletResmi)}** toko resmi (**${fmtPct(metrics.coveragePct, 1)}**).`
+      : `Ada **${fmtInt(metrics.outletTransaksi)}** toko yang belanja, tapi belum ada daftar toko resmi pembanding.`;
   const p3Extra =
     anomalyCities.length > 0
-      ? `Perlu audit data: **${anomalyCities.slice(0, 3).map((c) => `${c.kota} (${fmtPct(c.coveragePct, 0)})`).join(', ')}** memiliki cakupan di atas 100% karena ada outlet transaksi di luar daftar master resmi.`
+      ? `Perlu cek data: **${anomalyCities.slice(0, 3).map((c) => `${c.kota} (${fmtPct(c.coveragePct, 0)})`).join(', ')}** melebihi 100% karena ada toko belanja yang belum tercatat di daftar resmi.`
       : lowCovCities.length > 1
-      ? `Kota lain di bawah 30% yang perlu didorong: **${lowCovCities.slice(1, 4).map((c) => c.kota).join(', ')}**.`
-      : 'Pastikan database outlet resmi selalu diperbarui per kuartal agar rasio cakupan presisi.';
+      ? `Kota lain di bawah 30% yang perlu ditingkatkan: **${lowCovCities.slice(1, 4).map((c) => c.kota).join(', ')}**.`
+      : 'Perbarui daftar toko resmi secara rutin agar angka jangkauan tetap tepat.';
 
   // Point 4: Loyalty & Dormant (Policy-aware!)
   const p4Tone: BriefingTone =
     realDormantCount >= 5 ? 'kritis' : realDormantCount > 0 ? 'waspada' : 'positif';
-  const p4Metric = `${fmtPct(repeatPct, 1)} Repeat`;
+  const p4Metric = `${fmtPct(repeatPct, 1)} Beli Lagi`;
   const p4Narrative =
     classifiedDormant.length > 0
-      ? `Dengan aturan **${policyOpt.label}** (${policyOpt.shortRule}), dari ${fmtInt(classifiedDormant.length)} daftar pantau teratas terdapat **${fmtInt(realDormantCount)} Dormant**, **${fmtInt(slowCount)} Slow / Pantau**, dan **${fmtInt(inactiveCount)} Pasif Lama**.`
+      ? `Dengan aturan **${policyOpt.label}** (${policyOpt.shortRule}), dari ${fmtInt(classifiedDormant.length)} toko yang dipantau terdapat **${fmtInt(realDormantCount)} Lama Tak Order**, **${fmtInt(slowCount)} Mulai Jarang Order**, dan **${fmtInt(inactiveCount)} Lama Berhenti**.`
       : metrics.outletTransaksi > 0
-      ? `Sebanyak **${fmtInt(metrics.outletRepeat)}** outlet (**${fmtPct(repeatPct, 1)}**) sudah melakukan repeat order (≥2x), sementara **${fmtInt(metrics.outlet1x)}** outlet baru order 1x.`
-      : `Belum ada histori repeat dan dormant untuk cakupan ini.`;
+      ? `Sebanyak **${fmtInt(metrics.outletRepeat)}** toko (**${fmtPct(repeatPct, 1)}**) sudah beli lebih dari sekali (≥2x), sementara **${fmtInt(metrics.outlet1x)}** toko baru beli 1x.`
+      : `Belum ada catatan pelanggan tetap dan lama tak order.`;
   const p4Extra = topDormant
-    ? `Prioritas follow-up terdekat: **${topDormant.item.namaOutlet}** (${topDormant.item.kota}, ${topDormant.item.tipe}, terakhir ${topDormant.item.bulanTerakhir}, volume ${fmtQty(topDormant.item.totalPcs, topDormant.item.totalKarton, unit)}).`
-    : `Fokuskan konversi **${fmtInt(metrics.outlet1x)}** outlet pembeli 1x agar naik menjadi pelanggan repeat tetap.`;
+    ? `Segera hubungi: **${topDormant.item.namaOutlet}** (${topDormant.item.kota}, ${topDormant.item.tipe}, terakhir ${topDormant.item.bulanTerakhir}, volume ${fmtQty(topDormant.item.totalPcs, topDormant.item.totalKarton, unit)}).`
+    : `Ajak **${fmtInt(metrics.outlet1x)}** toko yang baru beli 1x agar jadi pelanggan tetap.`;
 
   const points: BriefingPoint[] = [
     {
@@ -287,31 +287,31 @@ export function buildExecutiveBriefing(
       label: 'Penjualan & Tren',
       tone: p1Tone,
       metric: p1Metric,
-      title: momPct !== null && momPct >= 0 ? 'Momentum bertumbuh' : momPct !== null ? 'Perlu akselerasi bulanan' : 'Ringkasan volume',
+      title: momPct !== null && momPct >= 0 ? 'Penjualan naik' : momPct !== null ? 'Penjualan perlu didorong' : 'Ringkasan volume',
       narrative: p1Narrative,
       detailExtra: p1Extra,
       actionLabel: 'Lihat Produk',
       actionTab: 'produk',
-      followUpPrompt: 'Analisis detail perbandingan penjualan tiap bulan dan SKU penggerak utama',
+      followUpPrompt: 'Analisis detail perbandingan penjualan tiap bulan dan produk utama',
     },
     {
       id: 'stock',
-      label: 'Stok & Risiko PO',
+      label: 'Stok & Risiko Habis',
       tone: p2Tone,
       metric: p2Metric,
-      title: riskyPdus.length > 0 ? `${riskyPdus.length} PDU perlu perhatian stok` : 'Stok akhir terkendali',
+      title: riskyPdus.length > 0 ? `${riskyPdus.length} distributor perlu isi stok` : 'Stok akhir aman',
       narrative: p2Narrative,
       detailExtra: p2Extra,
       actionLabel: 'Cek Stok',
       actionTab: 'stok',
-      followUpPrompt: 'Prediksi stok 30–90 hari & ROP tiap PDU dan saran realokasi stok',
+      followUpPrompt: 'Perkiraan stok 30–90 hari tiap distributor dan saran pindah stok',
     },
     {
       id: 'coverage',
-      label: 'Cakupan Wilayah',
+      label: 'Jangkauan Wilayah',
       tone: p3Tone,
       metric: p3Metric,
-      title: anomalyCities.length > 0 ? 'Ada anomali master outlet' : worstCity ? `Fokus ekspansi ${worstCity.kota}` : 'Penetrasi merata',
+      title: anomalyCities.length > 0 ? 'Ada data toko perlu dicek' : worstCity ? `Fokus perluas ${worstCity.kota}` : 'Jangkauan merata',
       narrative: p3Narrative,
       detailExtra: p3Extra,
       actionLabel: 'Peta 3D',
@@ -320,15 +320,15 @@ export function buildExecutiveBriefing(
     },
     {
       id: 'dormant',
-      label: `Loyalitas & Dormant (${policyOpt.label})`,
+      label: `Pelanggan & Lama Tak Order (${policyOpt.label})`,
       tone: p4Tone,
       metric: p4Metric,
-      title: realDormantCount > 0 ? `${realDormantCount} outlet pantau Dormant` : 'Retensi terjaga',
+      title: realDormantCount > 0 ? `${realDormantCount} toko lama tidak order` : 'Pelanggan terjaga',
       narrative: p4Narrative,
       detailExtra: p4Extra,
-      actionLabel: 'Detail Outlet',
+      actionLabel: 'Detail Toko',
       actionTab: 'outlet',
-      followUpPrompt: 'Outlet dormant mana harus dihubungi dulu dan mana yang cukup cek stok?',
+      followUpPrompt: 'Toko lama tak order mana harus dihubungi dulu dan mana yang cukup cek stok?',
     },
   ];
 
@@ -363,13 +363,13 @@ export function buildExecutiveBriefing(
   if (topDormant) {
     recommendations.push({
       order: '02',
-      text: `Tugaskan tim sales reaktivasi ${topDormant.item.namaOutlet} (${topDormant.item.kota}) dan konfirmasi stok outlet berlabel Slow / Pantau tanpa menekan order paksa.`,
+      text: `Minta tim sales hubungi lagi ${topDormant.item.namaOutlet} (${topDormant.item.kota}), dan cukup cek stok untuk toko yang mulai jarang order.`,
       targetTab: 'outlet',
     });
   } else {
     recommendations.push({
       order: '02',
-      text: `Dorong konversi ${fmtInt(metrics.outlet1x)} outlet pembeli 1x menjadi pelanggan repeat order rutin.`,
+      text: `Ajak ${fmtInt(metrics.outlet1x)} toko yang baru beli 1x agar jadi pelanggan tetap.`,
       targetTab: 'outlet',
     });
   }
@@ -377,19 +377,19 @@ export function buildExecutiveBriefing(
   if (anomalyCities.length > 0) {
     recommendations.push({
       order: '03',
-      text: `Sinkronkan database Outlet Resmi di ${anomalyCities.slice(0, 2).map((c) => c.kota).join(', ')} agar angka cakupan (>100%) kembali akurat.`,
+      text: `Perbarui daftar toko resmi di ${anomalyCities.slice(0, 2).map((c) => c.kota).join(', ')} agar persentase jangkauan (>100%) kembali tepat.`,
       targetTab: 'wilayah',
     });
   } else if (worstCity) {
     recommendations.push({
       order: '03',
-      text: `Jadwalkan penetrasi tambahan di ${worstCity.kota} (cakupan baru ${fmtPct(worstCity.coveragePct, 1)}) untuk mengejar gap outlet resmi.`,
+      text: `Tambahkan kunjungan sales di ${worstCity.kota} (jangkauan baru ${fmtPct(worstCity.coveragePct, 1)}) untuk menggarap toko resmi yang belum beli.`,
       targetTab: 'wilayah',
     });
   } else {
     recommendations.push({
       order: '03',
-      text: `Pantau konsistensi rasio repeat (${fmtPct(repeatPct, 1)}) dan kontribusi kanal grosir vs apotek tiap akhir bulan.`,
+      text: `Pantau konsistensi pelanggan beli lagi (${fmtPct(repeatPct, 1)}) serta perbandingan grosir vs apotek tiap akhir bulan.`,
       targetTab: 'outlet',
     });
   }
@@ -479,7 +479,7 @@ export function formatExecutiveBriefingMarkdown(briefing: ExecutiveBriefing): st
     lines.push(`${r.order}. ${r.text}`);
   }
 
-  lines.push('', `Aturan dormant aktif: **${briefing.policyLabel}** (${briefing.policyShortRule}).`);
+  lines.push('', `Aturan lama tak order aktif: **${briefing.policyLabel}** (${briefing.policyShortRule}).`);
 
   return lines.join('\n');
 }

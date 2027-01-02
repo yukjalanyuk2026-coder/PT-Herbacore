@@ -105,9 +105,19 @@ export interface FlowCheckRow {
   selisihPcs: number;
 }
 
+export interface SkippedCarryOverGap {
+  pduId: PduId;
+  pduName: string;
+  prevBulan: string;
+  currBulan: string;
+  prevYm: number;
+  currYm: number;
+}
+
 export interface StockReconciliationReport {
   movementRows: MovementAuditRow[];
   carryOverRows: CarryOverAuditRow[];
+  skippedCarryOverGaps: SkippedCarryOverGap[];
   flowChecks: FlowCheckRow[];
   totalChecked: number;
   matchedCount: number;
@@ -117,6 +127,16 @@ export interface StockReconciliationReport {
   totalRusakPcs: number;
   totalEdPcs: number;
   totalOpnamePcs: number;
+}
+
+function isConsecutiveYm(prevYm: number, currYm: number): boolean {
+  const prevY = Math.floor(prevYm / 100);
+  const prevM = prevYm % 100;
+  const currY = Math.floor(currYm / 100);
+  const currM = currYm % 100;
+  return prevM === 12
+    ? currY === prevY + 1 && currM === 1
+    : currY === prevY && currM === prevM + 1;
 }
 
 export function auditSingleStockList(stockRows: StockRecord[]): {
@@ -161,6 +181,7 @@ export function computeStockReconciliation(
 
   const movementRows: MovementAuditRow[] = [];
   const carryOverRows: CarryOverAuditRow[] = [];
+  const skippedCarryOverGaps: SkippedCarryOverGap[] = [];
   const flowChecks: FlowCheckRow[] = [];
 
   let totalReturPcs = 0;
@@ -257,6 +278,20 @@ export function computeStockReconciliation(
       const prevRows = pduStock.filter((s) => (s.tahun || 2026) * 100 + s.bulanNo === prevYm);
       const currRows = pduStock.filter((s) => (s.tahun || 2026) * 100 + s.bulanNo === currYm);
 
+      if (!isConsecutiveYm(prevYm, currYm)) {
+        if (prevRows.length > 0 && currRows.length > 0) {
+          skippedCarryOverGaps.push({
+            pduId: p.id,
+            pduName: PDU_MAP[p.id].shortName,
+            prevBulan: prevRows[0].bulan,
+            currBulan: currRows[0].bulan,
+            prevYm,
+            currYm,
+          });
+        }
+        continue;
+      }
+
       for (const curr of currRows) {
         if (curr.stokAwalPcs === undefined) continue;
         const prev = prevRows.find((r) => r.kodeProduk === curr.kodeProduk);
@@ -331,6 +366,7 @@ export function computeStockReconciliation(
   return {
     movementRows,
     carryOverRows,
+    skippedCarryOverGaps,
     flowChecks,
     totalChecked: movementRows.length,
     matchedCount,

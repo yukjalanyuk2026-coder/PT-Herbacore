@@ -11,10 +11,10 @@ import SellingInVsRealisasiChart from './SellingInVsRealisasiChart';
 type CompareMode = 'volume' | 'stock-mom' | 'sku-stack' | 'outlet';
 
 const COMPARE_MODES: { id: CompareMode; label: string }[] = [
-  { id: 'volume', label: 'Realisasi vs Stok' },
-  { id: 'stock-mom', label: 'Stok Bln Lalu vs Kini' },
-  { id: 'sku-stack', label: 'Komposisi SKU' },
-  { id: 'outlet', label: 'Outlet & Cakupan' },
+  { id: 'volume', label: 'Penjualan vs Stok' },
+  { id: 'stock-mom', label: 'Perbandingan Stok' },
+  { id: 'sku-stack', label: 'Isi Produk' },
+  { id: 'outlet', label: 'Toko & Jangkauan' },
 ];
 
 interface DistributorViewProps {
@@ -239,15 +239,15 @@ export default function DistributorView({
 
     if (compareMode === 'outlet') {
       return {
-        title: 'Perbandingan Cakupan & Keaktifan Outlet 5 PDU',
-        subtitle: 'Klik batang 3D distributor untuk melihat jumlah outlet resmi, pernah order, dan aktif (OA)',
-        unitLabel: 'outlet',
+        title: 'Perbandingan Jangkauan & Keaktifan Toko (5 Distributor)',
+        subtitle: 'Klik batang 3D untuk melihat jumlah toko resmi, pernah belanja, dan aktif',
+        unitLabel: 'toko',
         isDecimal: false,
         mode: 'grouped',
         series: [
-          { key: 'resmi', label: 'Outlet Resmi', color: '#94A3B8' },
-          { key: 'transaksi', label: 'Pernah Order', color: '#1D4ED8' },
-          { key: 'aktif', label: 'Aktif (OA)', color: '#16A34A' },
+          { key: 'resmi', label: 'Toko Resmi', color: '#94A3B8' },
+          { key: 'transaksi', label: 'Pernah Belanja', color: '#1D4ED8' },
+          { key: 'aktif', label: 'Aktif', color: '#16A34A' },
         ],
         threeData: pduSnapshots.map((s) => ({
           label: s.profile.shortName,
@@ -320,10 +320,10 @@ export default function DistributorView({
       <div className="report-reveal flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-            Rapor 5 Distributor (PDU)
+            Laporan 5 Distributor (PDU)
           </h1>
           <p className="text-sm text-ink-muted mt-1">
-            Perbandingan volume, pergerakan stok, komposisi SKU, dan cakupan 5 PDU
+            Bandingkan penjualan, perubahan stok, isi produk, dan jangkauan toko dari 5 distributor
           </p>
         </div>
       </div>
@@ -384,7 +384,7 @@ export default function DistributorView({
         </div>
 
         <div className="report-card-3d rounded-xl bg-surface border border-hairline p-4">
-          <p className="text-xs text-ink-muted">Kesiapan Data Transaksi</p>
+          <p className="text-xs text-ink-muted">Kelengkapan Data Penjualan</p>
           <div className="mt-1 flex items-baseline justify-between gap-2">
             <span className="font-display text-lg font-bold text-ink">
               <AnimatedNumber value={completeCount} /> / 5 PDU
@@ -577,7 +577,7 @@ export default function DistributorView({
 
                 {/* Unit Normalization Note */}
                 <p className="mt-4 pt-3 border-t border-divider text-[11px] text-ink-muted">
-                  Aturan baca: {p.rawNotes}
+                  Catatan file: {p.rawNotes}
                 </p>
               </div>
 

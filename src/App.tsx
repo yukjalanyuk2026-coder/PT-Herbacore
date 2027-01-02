@@ -1,5 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, CheckCircle2, ClipboardCheck, Download, FileDown, Loader2, Palette, Play, TrendingDown, TrendingUp, X } from 'lucide-react';
+import {
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  ClipboardCheck,
+  Download,
+  FileDown,
+  FileSpreadsheet,
+  ImageDown,
+  Loader2,
+  MessageCircle,
+  Minimize2,
+  Palette,
+  Play,
+  Presentation,
+  Settings,
+  TrendingDown,
+  TrendingUp,
+  X,
+} from 'lucide-react';
 import {
   BackupEnvelope,
   DisplayUnit,
@@ -12,15 +31,20 @@ import {
   UnitOverrideRule,
   UploadParseResult,
 } from './types/data';
-import { INITIAL_SNAPSHOT_DATASETS, PDU_MAP, PDU_PROFILES } from './data/masterData';
+import { INITIAL_SNAPSHOT_DATASETS, PDU_MAP, PDU_PROFILES, PRODUCT_MAP } from './data/masterData';
 import { computeCombinedMetrics, MONTH_NAMES_ID } from './lib/analytics';
-import { fmtCompact, fmtDec, fmtInt, fmtPct } from './lib/format';
+import { fmtCompact, fmtDec, fmtInt, fmtPct, fmtRupiahCompact } from './lib/format';
+import { computeRegionalPriorityReport } from './lib/regionalPriority';
+import { computeTargetProgress, loadMonthlyTargets } from './lib/targets';
+import { estimateStockoutInfo } from './lib/followUpTracker';
 import {
   aggregatePduDataset,
   applyMasterOutletsToDatasets,
   exportConsolidatedMasterExcel,
 } from './lib/excelParser';
 import { exportCurrentReportToPdf } from './lib/pdfExport';
+import { exportCurrentReportToPng } from './lib/pngExport';
+import { exportCurrentTableToCsv } from './lib/csvExport';
 import {
   clearDatasetsStorage,
   loadDatasetsFromStorage,
@@ -38,6 +62,7 @@ import Header from './components/Header';
 import OverviewView from './components/OverviewView';
 import DistributorView from './components/DistributorView';
 import CoverageView from './components/CoverageView';
+import PriorityView from './components/PriorityView';
 import StockView from './components/StockView';
 import OutletView from './components/OutletView';
 import ProductSalesView from './components/ProductSalesView';
@@ -80,13 +105,44 @@ export default function App() {
     loadStockAdjustments()
   );
   const [toast, setToast] = useState<string | null>(null);
-  const [showIntro, setShowIntro] = useState(true);
+  const [showIntro, setShowIntro] = useState(false);
+  const [presentationMode, setPresentationMode] = useState(false);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themePrefs, setThemePrefs] = useState<ThemePreferences>(() => loadThemePreferences());
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportingPng, setExportingPng] = useState(false);
   const reportRef = useRef<HTMLDivElement | null>(null);
+  const downloadMenuRef = useRef<HTMLDivElement | null>(null);
+  const settingsMenuRef = useRef<HTMLDivElement | null>(null);
   const [periodTick, setPeriodTick] = useState(0);
   const periodMountedRef = useRef(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDownloadMenuOpen(false);
+        setSettingsMenuOpen(false);
+        setPresentationMode((prev) => (prev ? false : prev));
+      }
+    };
+    const onClickOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(target)) {
+        setDownloadMenuOpen(false);
+      }
+      if (settingsMenuRef.current && !settingsMenuRef.current.contains(target)) {
+        setSettingsMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onClickOutside);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onClickOutside);
+    };
+  }, []);
 
   useEffect(() => {
     if (!periodMountedRef.current) {
@@ -164,7 +220,7 @@ export default function App() {
       selectedYear,
       selectedMonth
     );
-    return rec.mismatchCount + rec.carryOverMismatchCount;
+    return rec.mismatchCount;
   }, [datasets, stockAdjustments, selectedPdu, selectedYear, selectedMonth]);
 
   const handleOpenUpload = (pduId?: PduId) => {
@@ -208,9 +264,9 @@ export default function App() {
         saveDatasetsToStorage(updated);
         return updated;
       });
-      showToast(`Master Outlet Resmi (${store.entries.length} outlet) dikunci & diterapkan`);
+      showToast(`Daftar Toko Resmi (${store.entries.length} toko) dikunci & diterapkan`);
     } else {
-      showToast('Kunci Master Outlet Resmi dibuka');
+      showToast('Kunci Daftar Toko Resmi dibuka');
     }
   };
 
@@ -245,7 +301,7 @@ export default function App() {
     setSelectedMonth('all');
     setAuditModalMode('upload');
     setAuditModalPdus(PDU_PROFILES.map((p) => p.id));
-    showToast('Backup 5 PDU berhasil dipulihkan ke dashboard');
+    showToast('Cadangan data 5 distributor berhasil dipulihkan');
   };
 
   const handleResetSnapshot = async () => {
@@ -255,18 +311,18 @@ export default function App() {
     setSelectedYear('all');
     setSelectedMonth('all');
     setUploadOpen(false);
-    showToast('Data dikembalikan ke snapshot awal');
+    showToast('Data dikembalikan ke data awal');
   };
 
-  const handleExportPdf = async () => {
-    if (exportingPdf || !reportRef.current) return;
+  const getExportContext = () => {
     const TAB_LABELS: Record<NavTab, string> = {
-      overview: 'Ringkasan Eksekutif',
-      distributor: 'Rapor 5 Distributor',
-      wilayah: 'Cakupan Wilayah',
+      overview: 'Ringkasan Utama',
+      distributor: 'Laporan 5 Distributor',
+      wilayah: 'Jangkauan Wilayah',
+      prioritas: 'Wilayah Prioritas',
       stok: 'Stok Gudang',
-      outlet: 'Outlet & Loyalitas',
-      produk: 'Produk & Kategori',
+      outlet: 'Toko & Pelanggan',
+      produk: 'Produk & Sales',
       'meta-ads': 'Strategi Meta Ads',
     };
     const pduLabel =
@@ -283,15 +339,22 @@ export default function App() {
       ? `Tahun ${selectedYear}`
       : 'Semua Bulan';
 
+    return {
+      tabLabel: TAB_LABELS[activeTab],
+      pduLabel,
+      periodLabel,
+      unitLabel: unit === 'karton' ? 'Karton' : 'PCS',
+      fileSlug: activeTab,
+    };
+  };
+
+  const handleExportPdf = async () => {
+    if (exportingPdf || exportingPng || !reportRef.current) return;
     setExportingPdf(true);
     try {
       const fileName = await exportCurrentReportToPdf({
         element: reportRef.current,
-        tabLabel: TAB_LABELS[activeTab],
-        pduLabel,
-        periodLabel,
-        unitLabel: unit === 'karton' ? 'Karton' : 'PCS',
-        fileSlug: activeTab,
+        ...getExportContext(),
       });
       showToast(`PDF berhasil diunduh: ${fileName}`);
     } catch {
@@ -301,21 +364,139 @@ export default function App() {
     }
   };
 
+  const handleExportPng = async () => {
+    if (exportingPng || exportingPdf || !reportRef.current) return;
+    setExportingPng(true);
+    try {
+      const result = await exportCurrentReportToPng({
+        element: reportRef.current,
+        ...getExportContext(),
+        scale: 3,
+      });
+      showToast(
+        `PNG HD diunduh (${result.width}×${result.height} px): ${result.fileName}`
+      );
+    } catch {
+      showToast('Gagal mengekspor PNG. Silakan coba lagi.');
+    } finally {
+      setExportingPng(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    try {
+      const result = exportCurrentTableToCsv({
+        activeTab,
+        metrics,
+        datasets,
+        selectedPdu,
+        selectedYear,
+        selectedMonth,
+        unit,
+      });
+      showToast(`CSV diunduh (${result.rowCount} baris): ${result.fileName}`);
+    } catch {
+      showToast('Gagal mengekspor CSV. Silakan coba lagi.');
+    }
+  };
+
+  const handleCopyWhatsAppSummary = async () => {
+    const priorityReport = computeRegionalPriorityReport(datasets);
+    const targets = loadMonthlyTargets();
+    const targetProgress = computeTargetProgress(
+      datasets,
+      targets,
+      'realisasi',
+      selectedPdu,
+      metrics.selectedYear,
+      metrics.selectedMonth
+    );
+
+    const monthCount = Math.max(1, metrics.monthly.length);
+    const urgentStock = metrics.productMix
+      .filter((p) => p.realisasiPcs > 0 && p.stockLatestPcs > 0)
+      .map((p) => {
+        const avg = p.realisasiPcs / monthCount;
+        const isi = PRODUCT_MAP[p.kode]?.isiKarton || 288;
+        const est = estimateStockoutInfo(p.stockLatestPcs, avg, isi);
+        return { name: p.displayName, est };
+      })
+      .sort((a, b) => a.est.daysCover - b.est.daysCover)[0];
+
+    const scopeLabel =
+      selectedPdu === 'all' ? 'Gabungan 5 Distributor' : PDU_MAP[selectedPdu]?.nama ?? selectedPdu;
+    const topCities = priorityReport.cities
+      .slice(0, 3)
+      .map((c) => `${c.kota} (${c.outletGap} toko belum beli)`)
+      .join(', ');
+
+    const lines = [
+      `*Ringkasan PT Herbacore — ${scopeLabel}*`,
+      `Periode: ${metrics.periodLabel}`,
+      ``,
+      `• Realisasi Jual: ${
+        unit === 'karton'
+          ? `${fmtDec(metrics.totalRealisasiKarton, 1)} Ktn`
+          : `${fmtInt(metrics.totalRealisasiPcs)} PCS`
+      }${
+        targetProgress.overallAchievementPct !== null
+          ? ` (Target ${fmtPct(targetProgress.overallAchievementPct, 0)})`
+          : ''
+      }`,
+      `• Selling-In: ${
+        metrics.totalSellingInNetto > 0
+          ? `${fmtRupiahCompact(metrics.totalSellingInNetto)} (${fmtDec(metrics.totalSellingInKarton, 1)} Ktn)`
+          : '—'
+      }`,
+      `• Toko Terjangkau: ${
+        metrics.coveragePct !== null
+          ? `${fmtPct(metrics.coveragePct, 1)} (${fmtInt(metrics.outletTransaksi)}/${fmtInt(metrics.outletResmi)})`
+          : `${fmtInt(metrics.outletTransaksi)} toko aktif`
+      }`,
+      `• Sisa Stok: ${
+        unit === 'karton'
+          ? `${fmtDec(metrics.totalStockNovKarton, 1)} Ktn`
+          : `${fmtInt(metrics.totalStockNovPcs)} PCS`
+      }${
+        urgentStock
+          ? ` · Paling cepat habis: ${urgentStock.name} (${urgentStock.est.estimatedDateLabel}${
+              urgentStock.est.suggestedAddKarton > 0
+                ? `, saran tambah ${urgentStock.est.suggestedAddKarton} Ktn`
+                : ''
+            })`
+          : ''
+      }`,
+      `• Area Kosong: ${priorityReport.needsDistributorCount} prov. belum ada distributor`,
+      topCities ? `• Fokus Minggu Ini: ${topCities}` : `• Fokus Minggu Ini: Pantau stok & repeat order`,
+    ];
+
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      showToast('Ringkasan siap ditempel ke WhatsApp');
+    } catch {
+      showToast('Gagal menyalin otomatis. Coba izinkan akses papan klip.');
+    }
+  };
+
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col transition-colors duration-200">
       <Header
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onOpenUpload={() => handleOpenUpload()}
+        presentationMode={presentationMode}
+        onExitPresentation={() => setPresentationMode(false)}
       />
 
       {/* Workspace Filter Strip (outside top header contract) */}
       <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-1">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Distributor Filter Segmented Bar (hidden individual PDU buttons on Distributor tab) */}
-          {activeTab === 'distributor' ? (
+          {activeTab === 'distributor' || activeTab === 'prioritas' ? (
             <div className="inline-flex items-center px-3.5 py-2 rounded-xl bg-surface border border-hairline text-xs font-semibold text-ink-soft">
-              Menampilkan perbandingan seluruh 5 PDU
+              {activeTab === 'prioritas'
+                ? 'Rekomendasi dari gabungan 5 distributor & 38 provinsi'
+                : 'Perbandingan semua 5 distributor'}
             </div>
           ) : (
             <div className="flex items-center gap-1 p-1 bg-surface border border-hairline rounded-xl overflow-x-auto max-w-full">
@@ -432,76 +613,188 @@ export default function App() {
 
             <button
               type="button"
+              onClick={handleCopyWhatsAppSummary}
+              title="Salin ringkasan singkat siap kirim ke WhatsApp"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface border border-hairline text-xs font-semibold text-ink hover:border-accent-text hover:text-accent-text transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <MessageCircle className="w-3.5 h-3.5 text-accent-text" />
+              <span className="hidden sm:inline">Salin WA</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
-                setAuditModalMode('manual');
-                setAuditModalPdus(selectedPdu === 'all' ? PDU_PROFILES.map((p) => p.id) : [selectedPdu]);
+                setDownloadMenuOpen(false);
+                setSettingsMenuOpen(false);
+                setPresentationMode((prev) => !prev);
               }}
-              title="Buka layar rekonsiliasi & audit selisih stok otomatis"
-              className="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface border border-hairline text-xs font-semibold text-ink hover:border-accent-text hover:text-accent-text transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <ClipboardCheck className="w-3.5 h-3.5 text-accent-text" />
-              <span className="hidden sm:inline">Audit Stok</span>
-              {auditAlertCount > 0 && (
-                <span className="ml-0.5 px-1.5 py-0.5 rounded-md bg-[#FEF3C7] text-[#B45309] dark:bg-[#78350F]/40 dark:text-[#FBBF24] text-[10px] font-num font-bold leading-none">
-                  {auditAlertCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => exportConsolidatedMasterExcel(datasets)}
-              title="Download 1 file Excel Master gabungan 5 PDU"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface border border-hairline text-xs font-semibold text-ink hover:border-accent-text hover:text-accent-text transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Master Excel</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportPdf}
-              disabled={exportingPdf}
-              title="Ekspor laporan infografis halaman ini langsung ke dokumen PDF"
-              aria-label="Ekspor laporan ke PDF"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-hero border border-hero text-xs font-semibold text-white hover:bg-accent hover:border-accent disabled:opacity-65 disabled:cursor-wait transition-colors whitespace-nowrap cursor-pointer"
-            >
-              {exportingPdf ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <FileDown className="w-3.5 h-3.5" />
-              )}
-              <span className="hidden sm:inline">
-                {exportingPdf ? 'Membuat PDF…' : 'Ekspor PDF'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowIntro(true)}
-              title="Putar ulang video bumper intro PT Herbacore"
-              aria-label="Putar ulang intro"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface border border-hairline text-xs font-semibold text-ink hover:border-accent-text hover:text-accent-text transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Play className="w-3.5 h-3.5 text-accent-text" />
-              <span className="hidden sm:inline">Intro</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setThemeOpen((prev) => !prev)}
-              aria-expanded={themeOpen}
-              aria-label="Ubah tema dan warna tampilan"
-              title="Ubah tema (Terang / Gelap / Warna)"
+              title="Sembunyikan menu teknis untuk rapat atau presentasi direksi (Esc untuk keluar)"
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                themeOpen
-                  ? 'bg-accent text-on-accent border-accent'
+                presentationMode
+                  ? 'bg-hero border-hero text-white hover:bg-accent hover:border-accent'
                   : 'bg-surface border-hairline text-ink hover:border-accent-text hover:text-accent-text'
               }`}
             >
-              <Palette className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Tema</span>
+              {presentationMode ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Presentation className="w-3.5 h-3.5 text-accent-text" />
+              )}
+              <span className="hidden sm:inline">
+                {presentationMode ? 'Selesai' : 'Presentasi'}
+              </span>
             </button>
+
+            {!presentationMode && (
+              <>
+                {/* Unduh Dropdown */}
+                <div ref={downloadMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDownloadMenuOpen((prev) => !prev);
+                      setSettingsMenuOpen(false);
+                    }}
+                    aria-expanded={downloadMenuOpen}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-hero border border-hero text-xs font-semibold text-white hover:bg-accent hover:border-accent transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    {exportingPdf || exportingPng ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">Unduh</span>
+                    <ChevronDown className="w-3 h-3 opacity-80" />
+                  </button>
+
+                  {downloadMenuOpen && (
+                    <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-surface border border-hairline shadow-xl py-1.5 z-40">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDownloadMenuOpen(false);
+                          exportConsolidatedMasterExcel(datasets);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-ink hover:bg-canvas flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                        <span>Master Excel (5 PDU)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDownloadMenuOpen(false);
+                          handleExportCsv();
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-ink hover:bg-canvas flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                        <span>Ekspor CSV Tabel</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exportingPng || exportingPdf}
+                        onClick={() => {
+                          setDownloadMenuOpen(false);
+                          handleExportPng();
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-ink hover:bg-canvas disabled:opacity-60 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <ImageDown className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                        <span>{exportingPng ? 'Membuat PNG…' : 'Simpan Gambar PNG'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exportingPdf || exportingPng}
+                        onClick={() => {
+                          setDownloadMenuOpen(false);
+                          handleExportPdf();
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-ink hover:bg-canvas disabled:opacity-60 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <FileDown className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                        <span>{exportingPdf ? 'Membuat PDF…' : 'Simpan Laporan PDF'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Pengaturan Dropdown */}
+                <div ref={settingsMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsMenuOpen((prev) => !prev);
+                      setDownloadMenuOpen(false);
+                    }}
+                    aria-expanded={settingsMenuOpen}
+                    aria-label="Pengaturan dan alat admin"
+                    title="Pengaturan & Cek Stok"
+                    className={`relative inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      settingsMenuOpen || themeOpen
+                        ? 'bg-accent text-on-accent border-accent'
+                        : 'bg-surface border-hairline text-ink hover:border-accent-text hover:text-accent-text'
+                    }`}
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Pengaturan</span>
+                    {auditAlertCount > 0 && (
+                      <span className="ml-0.5 px-1.5 py-0.5 rounded-md bg-[#FEF3C7] text-[#B45309] dark:bg-[#78350F]/40 dark:text-[#FBBF24] text-[10px] font-num font-bold leading-none">
+                        {auditAlertCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {settingsMenuOpen && (
+                    <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-surface border border-hairline shadow-xl py-1.5 z-40">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsMenuOpen(false);
+                          setAuditModalMode('manual');
+                          setAuditModalPdus(
+                            selectedPdu === 'all' ? PDU_PROFILES.map((p) => p.id) : [selectedPdu]
+                          );
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-ink hover:bg-canvas flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          <ClipboardCheck className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                          Cek Stok
+                        </span>
+                        {auditAlertCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-[#FEF3C7] text-[#B45309] text-[10px] font-num font-bold leading-none">
+                            {auditAlertCount}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsMenuOpen(false);
+                          setShowIntro(true);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-ink hover:bg-canvas flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                        <span>Putar Intro</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsMenuOpen(false);
+                          setThemeOpen(true);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-ink hover:bg-canvas flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Palette className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                        <span>Tema &amp; Warna</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -561,7 +854,7 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-1.5 tabular-nums">
-                  <span className="text-ink-muted">Outlet order:</span>
+                  <span className="text-ink-muted">Toko belanja:</span>
                   <span className="font-num font-bold text-ink">
                     {fmtInt(metrics.monthComparison.outletOrder)}
                   </span>
@@ -613,6 +906,7 @@ export default function App() {
               onSelectPdu={setSelectedPdu}
               onNavigate={setActiveTab}
               onOpenUpload={handleOpenUpload}
+              presentationMode={presentationMode}
             />
           )}
           {activeTab === 'distributor' && (
@@ -629,11 +923,38 @@ export default function App() {
             />
           )}
           {activeTab === 'wilayah' && (
-            <CoverageView metrics={metrics} unit={unit} onOpenUpload={handleOpenUpload} />
+            <CoverageView
+              metrics={metrics}
+              datasets={datasets}
+              unit={unit}
+              selectedPdu={selectedPdu}
+              onSelectPdu={setSelectedPdu}
+              onOpenUpload={handleOpenUpload}
+              presentationMode={presentationMode}
+            />
           )}
-          {activeTab === 'stok' && <StockView metrics={metrics} unit={unit} />}
+          {activeTab === 'prioritas' && (
+            <PriorityView
+              datasets={datasets}
+              unit={unit}
+              onSelectPduAndNavigate={(pdu, tab) => {
+                setSelectedPdu(pdu);
+                setActiveTab(tab);
+              }}
+              onOpenUpload={handleOpenUpload}
+              presentationMode={presentationMode}
+            />
+          )}
+          {activeTab === 'stok' && (
+            <StockView metrics={metrics} unit={unit} presentationMode={presentationMode} />
+          )}
           {activeTab === 'outlet' && (
-            <OutletView metrics={metrics} unit={unit} onOpenUpload={handleOpenUpload} />
+            <OutletView
+              metrics={metrics}
+              unit={unit}
+              onOpenUpload={handleOpenUpload}
+              presentationMode={presentationMode}
+            />
           )}
           {activeTab === 'produk' && <ProductSalesView metrics={metrics} unit={unit} />}
           {activeTab === 'meta-ads' && (
@@ -642,41 +963,53 @@ export default function App() {
               datasets={datasets}
               unit={unit}
               onOpenUpload={handleOpenUpload}
+              presentationMode={presentationMode}
             />
           )}
         </div>
       </main>
 
-      {/* Quiet minimal footer with live save status */}
+      {/* Quiet minimal footer — hides internal save status during Presentation Mode */}
       <footer className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 border-t border-hairline flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-        <span>PT Herbacore · Konsolidasi Regional 5 PDU</span>
-        {(() => {
-          const uploadedList = Object.values(datasets).filter((d) => d.source === 'uploaded');
-          if (uploadedList.length === 0) {
-            return <span>Data awal berbasis screenshot · Upload Excel asli untuk pembaruan penuh</span>;
-          }
-          const latestIso = uploadedList
-            .map((d) => d.uploadedAt || '')
-            .filter(Boolean)
-            .sort()
-            .pop();
-          const formattedTime = latestIso
-            ? new Date(latestIso).toLocaleString('id-ID', {
-                day: '2-digit',
-                month: 'short',
-                year: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-              })
-            : '';
-          return (
-            <span className="inline-flex items-center gap-1.5 font-medium text-accent-text">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              Tersimpan di browser: {uploadedList.length}/5 PDU dari Excel
-              {formattedTime ? ` · Update ${formattedTime}` : ''}
-            </span>
-          );
-        })()}
+        <span>PT Herbacore · Gabungan 5 Distributor</span>
+        {presentationMode ? (
+          <span>{metrics.periodLabel}</span>
+        ) : (
+          (() => {
+            const uploadedList = Object.values(datasets).filter((d) => d.source === 'uploaded');
+            if (uploadedList.length === 0) {
+              return <span>Data contoh awal · Upload file Excel asli untuk data terbaru</span>;
+            }
+            const latestIso = uploadedList
+              .map((d) => d.uploadedAt || '')
+              .filter(Boolean)
+              .sort()
+              .pop();
+            const formattedTime = latestIso
+              ? new Date(latestIso).toLocaleString('id-ID', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : '';
+            const activePduDoc =
+              selectedPdu !== 'all' && datasets[selectedPdu]?.source === 'uploaded'
+                ? datasets[selectedPdu]
+                : null;
+            return (
+              <span className="inline-flex items-center gap-1.5 font-medium text-accent-text truncate max-w-full">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  Tersimpan di browser: {uploadedList.length}/5 PDU dari Excel
+                  {activePduDoc?.fileName ? ` · File aktif: ${activePduDoc.fileName}` : ''}
+                  {formattedTime ? ` · Update ${formattedTime}` : ''}
+                </span>
+              </span>
+            );
+          })()
+        )}
       </footer>
 
       {/* Excel Upload & Consolidation Modal */}
@@ -724,14 +1057,16 @@ export default function App() {
         />
       )}
 
-      {/* Draggable Floating AI Assistant (Herbi) */}
-      <FloatingAssistant
-        datasets={datasets}
-        metrics={metrics}
-        selectedPdu={selectedPdu}
-        activeTab={activeTab}
-        unit={unit}
-      />
+      {/* Draggable Floating AI Assistant (Herbi) — hidden in Presentation Mode */}
+      {!presentationMode && (
+        <FloatingAssistant
+          datasets={datasets}
+          metrics={metrics}
+          selectedPdu={selectedPdu}
+          activeTab={activeTab}
+          unit={unit}
+        />
+      )}
 
       {/* Appearance & Color Theme Customizer Panel */}
       <ThemePanel

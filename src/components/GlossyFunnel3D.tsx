@@ -334,7 +334,7 @@ export default function GlossyFunnel3D({
           </svg>
 
           <p className="relative z-10 mt-1 text-[11px] text-ink-muted text-center">
-            Klik lapisan corong 3D atau kartu di samping untuk detail analisis
+            Klik bagian corong 3D atau kartu di samping untuk melihat penjelasan
           </p>
         </div>
 

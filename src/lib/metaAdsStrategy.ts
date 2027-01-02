@@ -200,14 +200,14 @@ function pickWeakestCoreProduct(city: {
 
   if (city.totalOutlet === 0) {
     return {
-      name: 'Kapsida Botol (Hero SKU)',
-      reason: 'Belum ada transaksi di kota ini — gunakan produk paling dikenal untuk membuka pintu awal.',
+      name: 'Kapsida Botol (Produk Utama)',
+      reason: 'Belum ada penjualan di kota ini — mulai dari produk yang paling dikenal.',
     };
   }
   if (candidates.length === 0) {
     return {
       name: 'Kapsida Botol & Nitasan 12',
-      reason: 'Bangun awareness dari lini utama berputar cepat agar mudah diterima outlet.',
+      reason: 'Kenalkan produk utama yang paling laris agar mudah diterima toko.',
     };
   }
   candidates.sort((a, b) => a.pct - b.pct);
@@ -215,7 +215,7 @@ function pickWeakestCoreProduct(city: {
   const label = SKU_SHORT_TO_LABEL[weakest.key] || 'Kapsida Botol';
   return {
     name: label,
-    reason: `Penetrasi ${label} baru ${fmtPct(weakest.pct, 0)} di kota ini — ruang tumbuh paling besar.`,
+    reason: `Jangkauan ${label} baru ${fmtPct(weakest.pct, 0)} di kota ini — peluang tumbuh paling besar.`,
   };
 }
 
@@ -279,29 +279,29 @@ export function computeMetaAdsStrategy(
       const cov = c.coveragePct;
 
       let quadrant: AdsQuadrant = 'repeat';
-      let quadrantLabel = 'Dorong Repeat';
-      let campaignObjective = 'Engagement & Pesan WhatsApp';
-      let audienceHint = 'Pemilik Apotek/Toko Obat & konsumen lokal sekitar outlet aktif';
-      let hookIdea = 'Edukasi manfaat berulang & promo re-order untuk outlet/pelanggan lama.';
+      let quadrantLabel = 'Ajak Beli Lagi';
+      let campaignObjective = 'Interaksi & Pesan WhatsApp';
+      let audienceHint = 'Pemilik Apotek/Toko Obat & pembeli di sekitar toko aktif';
+      let hookIdea = 'Ceritakan manfaat produk & promo pesan ulang untuk pelanggan lama.';
 
       if (c.outletResmi > 0 && ((cov !== null && cov < 30) || (cov === null && c.totalOutlet === 0))) {
         quadrant = 'ekspansi';
         quadrantLabel = 'Area Kosong';
-        campaignObjective = 'Leads / Click-to-WhatsApp';
-        audienceHint = 'Target geo-radius kota: Pemilik Toko Obat, Apotek, & konsumen usia 25–54';
-        hookIdea = 'Kenalkan produk resmi & arahkan pemesanan pertama lewat CS / distributor wilayah.';
+        campaignObjective = 'Pesan WhatsApp (Calon Pembeli Baru)';
+        audienceHint = 'Target sekitar kota: Pemilik Toko Obat, Apotek, & pembeli usia 25–54';
+        hookIdea = 'Kenalkan produk resmi & arahkan pesanan pertama lewat CS / distributor wilayah.';
       } else if (c.outletResmi > 0 && cov !== null && cov >= 65 && c.repeatPct >= 35) {
         quadrant = 'cross-sell';
-        quadrantLabel = 'Cross-Sell & Scale';
-        campaignObjective = 'Sales / Katalog Multi-SKU';
-        audienceHint = 'Lookalike pelanggan aktif & audiens hangat di kota dengan jaringan kuat';
-        hookIdea = 'Paket bundling lintas kategori agar outlet & pelanggan mencoba varian pendamping.';
+        quadrantLabel = 'Tawarkan Produk Lain';
+        campaignObjective = 'Penjualan / Katalog Produk';
+        audienceHint = 'Orang yang mirip pelanggan aktif di kota yang sudah kuat';
+        hookIdea = 'Tawarkan paket gabungan agar toko & pembeli mencoba varian lain.';
       } else if (c.outlet1x > c.outletRepeat && c.totalOutlet > 0) {
         quadrant = 'repeat';
-        quadrantLabel = 'Dorong Repeat';
-        campaignObjective = 'Engagement & Retargeting';
-        audienceHint = 'Retargeting interaksi lokal & audiens sekitar outlet yang baru order 1x';
-        hookIdea = 'Testimoni lokal & pengingat stok ulang untuk mengubah order 1x menjadi langganan.';
+        quadrantLabel = 'Ajak Beli Lagi';
+        campaignObjective = 'Interaksi & Iklankan Ulang';
+        audienceHint = 'Iklankan ulang ke area sekitar toko yang baru beli 1x';
+        hookIdea = 'Tampilkan ulasan pembeli & pengingat stok ulang agar mereka jadi langganan.';
       }
 
       // Compute weighted opportunity score (0..100) using real gap, coverage & focused product deficiency
@@ -318,8 +318,8 @@ export function computeMetaAdsStrategy(
             name: scopedMixRaw[0]?.displayName || filterLabel,
             reason:
               focusedPen.pct !== null
-                ? `Penetrasi ${focusedPen.label} di kota ini baru ${fmtPct(focusedPen.pct, 0)} — ruang tumbuh kuat.`
-                : `Difokuskan ke kategori ${filterLabel} pada ${fmtInt(outletGap)} outlet yang belum order.`,
+                ? `Jangkauan ${focusedPen.label} di kota ini baru ${fmtPct(focusedPen.pct, 0)} — peluang tumbuh besar.`
+                : `Difokuskan ke produk ${filterLabel} pada ${fmtInt(outletGap)} toko yang belum belanja.`,
           }
         : pickWeakestCoreProduct(c);
 
@@ -374,22 +374,22 @@ export function computeMetaAdsStrategy(
       if (stockVal <= 0 && realVal > 0) {
         status = 'tahan-stok';
         statusLabel = 'Tahan · Stok Habis';
-        actionNote = 'Jangan nyalakan ads sebelum restok (Selling-In) agar tidak kehabisan barang.';
+        actionNote = 'Jangan nyalakan iklan dulu sebelum stok diisi ulang agar pesanan tidak kosong.';
       } else if (stockMonths !== null && stockMonths < 1.0 && realVal > 0) {
         status = 'tahan-stok';
         statusLabel = 'Isi Stok Dulu';
-        actionNote = `Estimasi stok <1 bulan (${fmtDec(stockMonths, 1)} bln) — prioritaskan restok gudang dulu.`;
+        actionNote = `Stok diperkirakan kurang dari 1 bulan (${fmtDec(stockMonths, 1)} bln) — utamakan kirim stok dulu.`;
       } else if (stockMonths !== null && stockMonths >= 3.0 && stockVal > 0) {
         status = 'dorong-stok';
-        statusLabel = 'Dorong Perputaran';
+        statusLabel = 'Perlu Didorong Iklan';
         actionNote =
           stockMonths >= 90
-            ? 'Ada stok mengendap tanpa penjualan keluar — cocok untuk kampanye pengenalan & promo.'
-            : `Stok cukup ${fmtDec(stockMonths, 1)} bulan — ideal didorong ads promo agar kas berputar lebih cepat.`;
+            ? 'Stok menumpuk dan belum terjual — cocok diiklankan dengan promo.'
+            : `Stok cukup ${fmtDec(stockMonths, 1)} bulan — cocok diiklankan promo agar cepat terjual.`;
       } else if (stockVal > 0 && realVal > 0) {
         status = 'siap-gas';
-        statusLabel = 'Siap Gas Ads';
-        actionNote = `Stok sehat (~${fmtDec(stockMonths ?? 0, 1)} bln) dan permintaan pasar sudah terbukti.`;
+        statusLabel = 'Siap Diiklankan';
+        actionNote = `Stok aman (~${fmtDec(stockMonths ?? 0, 1)} bln) dan peminat produk sudah ada.`;
       }
 
       return {
@@ -495,12 +495,12 @@ export function computeMetaAdsStrategy(
     repeatWeightPct: repeatSharePct,
     crossSellWeightPct: crossSellSharePct,
     breakdownReason: isProductFiltered
-      ? `Fokus ${filterLabel}: dihitung otomatis dari ${fmtInt(ekspansiGapSum)} gap outlet area kosong, ${fmtInt(
+      ? `Fokus ${filterLabel}: dihitung otomatis dari ${fmtInt(ekspansiGapSum)} toko belum beli, ${fmtInt(
           repeatTargetSum + metrics.outletDormant
-        )} outlet 1x/dormant, dan ${readySkus.length} SKU siap iklan di kategori ini.`
-      : `Dihitung otomatis dari ${fmtInt(ekspansiGapSum)} gap outlet area kosong (${ekspansiCities.length} kota), ${fmtInt(
+        )} toko beli 1x/lama tak order, dan ${readySkus.length} produk siap diiklankan.`
+      : `Dihitung otomatis dari ${fmtInt(ekspansiGapSum)} toko belum beli (${ekspansiCities.length} kota), ${fmtInt(
           repeatTargetSum + metrics.outletDormant
-        )} outlet 1x/dormant, dan ${readySkus.length} SKU dengan stok siap iklan.`,
+        )} toko beli 1x/lama tak order, dan ${readySkus.length} produk dengan stok siap diiklankan.`,
   };
 
   // Auto-build top 6 priority city budget & targeting allocations
@@ -546,7 +546,7 @@ export function computeMetaAdsStrategy(
       geoRadius: c.outletGap >= 25 ? 'Kota + radius 20 km' : targeting.geoHint,
       audienceInterests: targeting.interests,
       rationale: isThin && readySkus[0]
-        ? `Dialihkan ke ${readySkus[0].displayName} karena stok SKU awal tipis · fokus tutup ${fmtInt(c.outletGap)} gap outlet.`
+        ? `Dialihkan ke ${readySkus[0].displayName} karena stok produk awal menipis · fokus sasar ${fmtInt(c.outletGap)} toko belum beli.`
         : c.recommendedReason,
     };
   });
@@ -554,18 +554,18 @@ export function computeMetaAdsStrategy(
   const blueprints: CampaignBlueprint[] = [
     {
       id: 'ekspansi',
-      title: '1. Akuisisi Area Kosong',
-      badge: 'Cold · Prioritas Utama',
-      objective: 'Leads / Click-to-WhatsApp',
+      title: '1. Cari Pembeli di Area Kosong',
+      badge: 'Calon Baru · Prioritas Utama',
+      objective: 'Pesan WhatsApp',
       color: '#DC2626',
       budgetSharePct: ekspansiSharePct,
       targetCities: ekspansiTop.map((c) => c.kota),
       targetCityCount: ekspansiCities.length,
       targetOutletCount: ekspansiGapSum,
       focusProducts: ekspansiSkus.length > 0 ? ekspansiSkus : [fallbackHero],
-      audience: 'Pemilik Apotek/Toko Obat & konsumen lokal di kota cakupan <30%',
-      placements: 'Instagram Reels, Facebook Feed & WhatsApp Status',
-      contentAngle: 'Video singkat pengenalan produk resmi + kemudahan suplai melalui PDU wilayah setempat.',
+      audience: 'Pemilik Apotek/Toko Obat & pembeli lokal di kota dengan jangkauan <30%',
+      placements: 'Instagram Reels, Facebook Feed & Status WhatsApp',
+      contentAngle: 'Video singkat pengenalan produk resmi + kemudahan pesan lewat distributor area setempat.',
       copyHook:
         ekspansiTop.length > 0
           ? `"Stok herbal laris ${ekspansiSkus[0] || fallbackHero} kini siap kirim di ${ekspansiTop
@@ -574,13 +574,13 @@ export function computeMetaAdsStrategy(
               .join(', ')}. Klik WhatsApp untuk katalog & info agen resmi!"`
           : `"Dapatkan pasokan resmi ${ekspansiSkus[0] || fallbackHero} langsung dari distributor area Anda."`,
       cta: 'Kirim Pesan WhatsApp',
-      kpiFocus: 'Biaya per Lead (CPL) & Outlet Baru yang mulai order pertama',
+      kpiFocus: 'Biaya per chat WA & jumlah toko baru yang mulai order',
     },
     {
       id: 'repeat',
-      title: '2. Aktivasi Ulang & Repeat Order',
-      badge: 'Warm · Retargeting',
-      objective: 'Engagement & Pesan (Messages)',
+      title: '2. Ajak Toko Beli Lagi',
+      badge: 'Iklankan Ulang · Pelanggan Lama',
+      objective: 'Interaksi & Pesan',
       color: '#D97706',
       budgetSharePct: repeatSharePct,
       targetCities: repeatTop.map((c) => c.kota),
@@ -590,20 +590,20 @@ export function computeMetaAdsStrategy(
         pushStockSkus.length > 0
           ? [ekspansiSkus[0] || fallbackHero, pushStockSkus[0]]
           : [fallbackHero],
-      audience: 'Pengunjung profil/video IG & area dengan dominasi order 1x serta outlet dormant',
-      placements: 'Facebook & Instagram Stories, Feed Carousel',
-      contentAngle: 'Testimoni pelanggan lokal, edukasi manfaat pemakaian rutin & promo restok berkala.',
+      audience: 'Pengunjung profil IG & area yang banyak toko baru beli 1x atau lama tak order',
+      placements: 'Facebook & Instagram Stories, Carousel',
+      contentAngle: 'Ulasan pelanggan lokal, manfaat pemakaian rutin & promo isi stok berkala.',
       copyHook: `"Sudah pernah coba ${(ekspansiSkus[0] || fallbackHero)}? Banyak toko & pelanggan di ${
         repeatTop.slice(0, 2).map((c) => c.kota).join(' & ') || 'area Anda'
-      } sudah repeat order bulan ini. Cek stok terbaru sekarang!"`,
-      cta: 'Tanya Promo Restok',
-      kpiFocus: 'Persentase Repeat Order & Reaktivasi Outlet Dormant',
+      } sudah pesan ulang bulan ini. Cek stok terbaru sekarang!"`,
+      cta: 'Tanya Promo Stok Ulang',
+      kpiFocus: 'Toko yang beli lagi & toko lama yang kembali aktif',
     },
     {
       id: 'cross-sell',
-      title: '3. Cross-Sell & Perputaran Stok',
-      badge: 'Hot · Scale SKU',
-      objective: 'Sales / Traffic Katalog',
+      title: '3. Tawarkan Produk Lain & Habiskan Stok',
+      badge: 'Perluas Produk · Area Kuat',
+      objective: 'Penjualan & Katalog',
       color: '#0F766E',
       budgetSharePct: crossSellSharePct,
       targetCities: crossSellTop.map((c) => c.kota),
@@ -613,14 +613,14 @@ export function computeMetaAdsStrategy(
         pushStockSkus.length > 0
           ? pushStockSkus
           : productReadiness.slice(0, 2).map((s) => s.displayName),
-      audience: 'Lookalike audiens pembeli & area dengan cakupan outlet sudah tinggi (>=65%)',
-      placements: 'Reels, Carousel Multi-Produk & Advantage+ Placements',
-      contentAngle: 'Bundling SKU utama dengan SKU stok besar agar perputaran gudang lebih sehat.',
-      copyHook: `"Lengkapkan etalase Anda dengan paket ${
+      audience: 'Orang yang mirip pembeli aktif & kota yang jangkauannya sudah tinggi (≥65%)',
+      placements: 'Reels, Carousel Multi-Produk & Otomatis Meta',
+      contentAngle: 'Paket gabungan produk utama dengan produk berstok banyak agar gudang lebih cepat berputar.',
+      copyHook: `"Lengkapi etalase Anda dengan paket ${
         (pushStockSkus[0] || productReadiness[1]?.displayName || 'varian Herbacore lainnya')
       } — stok gudang melimpah, siap kirim hari ini!"`,
       cta: 'Lihat Paket & Pesan',
-      kpiFocus: 'Penambahan SKU per Outlet & Penurunan Umur Stok',
+      kpiFocus: 'Jumlah jenis produk per toko & pengurangan stok menumpuk',
     },
   ];
 
@@ -632,29 +632,29 @@ export function computeMetaAdsStrategy(
   if (missingSalesPdus.length > 0) {
     guardrails.push({
       level: 'warning',
-      title: `${missingSalesPdus.length} PDU belum memiliki data transaksi`,
+      title: `${missingSalesPdus.length} distributor belum ada data penjualan`,
       detail: `${missingSalesPdus
         .map((p) => p.shortName)
-        .join(', ')} masih berstatus Stok Saja — unggah Excel penjualan agar rekomendasi kota di wilayah tersebut akurat.`,
+        .join(', ')} baru ada data stok — upload file Excel penjualan agar saran kota lebih tepat.`,
     });
   }
 
   if (holdSkus.length > 0) {
     guardrails.push({
       level: 'warning',
-      title: `${holdSkus.length} produk perlu restok sebelum ads berat`,
+      title: `${holdSkus.length} produk perlu isi stok dulu sebelum diiklankan`,
       detail: `${holdSkus
         .slice(0, 3)
         .map((s) => `${s.displayName} (${fmtDec(s.stockVal, isKarton ? 1 : 0)} ${suffix})`)
-        .join(', ')} — tahan promosi agresif untuk SKU ini hingga Selling-In masuk.`,
+        .join(', ')} — tunda iklan besar untuk produk ini sampai stok masuk.`,
     });
   }
 
   if (missingResmiPdus.length > 0) {
     guardrails.push({
       level: 'info',
-      title: `${missingResmiPdus.length} PDU belum punya daftar Master Outlet Resmi`,
-      detail: `Unggah Master Outlet Resmi di menu Upload agar gap area kosong di ${missingResmiPdus
+      title: `${missingResmiPdus.length} distributor belum punya daftar toko resmi`,
+      detail: `Upload daftar toko resmi di menu Upload agar kota kosong di ${missingResmiPdus
         .map((p) => p.shortName)
         .join(', ')} terbaca otomatis.`,
     });
@@ -663,11 +663,11 @@ export function computeMetaAdsStrategy(
   if (readySkus.length > 0) {
     guardrails.push({
       level: 'ready',
-      title: `${readySkus.length} produk stok aman & siap didorong Meta Ads`,
+      title: `${readySkus.length} produk stok aman & siap diiklankan`,
       detail: `${readySkus
         .slice(0, 4)
         .map((s) => s.displayName)
-        .join(', ')} siap menjadi ujung tombak materi iklan bulan ini.`,
+        .join(', ')} siap jadi produk utama iklan bulan ini.`,
     });
   }
 
@@ -677,21 +677,21 @@ export function computeMetaAdsStrategy(
 
   const conclusionHeadline = isProductFiltered
     ? holdSkus.length > 0 && readySkus.length === 0
-      ? `Tahan iklan ${filterLabel} dulu — stok tipis, prioritaskan restok sebelum eksekusi`
-      : `Fokus ${filterLabel}: rekomendasi ${fmtRupiahCompact(recommendedTotalRp)}/bln (${ekspansiSharePct}% ke area kosong)`
+      ? `Tunda iklan ${filterLabel} dulu — stok tipis, isi ulang dulu sebelum jalan`
+      : `Fokus ${filterLabel}: saran biaya ${fmtRupiahCompact(recommendedTotalRp)}/bln (${ekspansiSharePct}% untuk area kosong)`
     : topCity
-    ? `Rekomendasi otomatis ${fmtRupiahCompact(recommendedTotalRp)}/bln — alokasi terbesar (${ekspansiSharePct}%) ke ${ekspansiCities.length} kota area kosong`
-    : `Rekomendasi otomatis ${fmtRupiahCompact(recommendedTotalRp)}/bln untuk repeat order & cross-sell di ${allCities.length} kota aktif`;
+    ? `Saran biaya iklan ${fmtRupiahCompact(recommendedTotalRp)}/bln — porsi terbesar (${ekspansiSharePct}%) untuk ${ekspansiCities.length} kota kosong`
+    : `Saran biaya iklan ${fmtRupiahCompact(recommendedTotalRp)}/bln untuk ajak beli lagi & tawarkan produk lain di ${allCities.length} kota`;
 
   const conclusionSummary = topCity
-    ? `Dari konsolidasi laporan 5 PDU${isProductFiltered ? ` (fokus ${filterLabel})` : ''}, tercatat ${fmtInt(metrics.outletGap)} outlet resmi belum pernah order (${fmtInt(
+    ? `Dari gabungan 5 distributor${isProductFiltered ? ` (fokus ${filterLabel})` : ''}, ada ${fmtInt(metrics.outletGap)} toko resmi yang belum pernah beli (${fmtInt(
         metrics.outletDormant
-      )} dormant). Prioritas tercepat adalah mengaktifkan Meta Ads Click-to-WhatsApp di ${topCity.kota} (${
+      )} lama tak order). Langkah tercepat: jalankan iklan WhatsApp di ${topCity.kota} (${
         topCity.pduShortName
-      }, gap ${fmtInt(topCity.outletGap)} outlet) dengan produk utama ${topProduct}, sambil mendorong repeat order di ${
+      }, ${fmtInt(topCity.outletGap)} toko belum beli) dengan produk ${topProduct}, sambil mengajak pelanggan lama beli lagi di ${
         repeatCities.length
-      } kota bertumbuh.`
-    : `Seluruh kota berdata saat ini sudah memiliki transaksi aktif. Gunakan Meta Ads untuk menaikkan frekuensi repeat order dan mempercepat perputaran stok ${topProduct}.`;
+      } kota lainnya.`
+    : `Semua kota yang ada datanya sudah punya penjualan aktif. Gunakan iklan untuk membuat toko lebih sering pesan ulang dan mempercepat penjualan stok ${topProduct}.`;
 
   return {
     conclusionHeadline,

@@ -7,6 +7,7 @@ import {
   ROP_DAYS,
   TARGET_COVER_DAYS,
 } from './predictiveStock';
+import { computeRegionalPriorityReport } from './regionalPriority';
 
 export type IntelligenceLevel = 'cepat' | 'seimbang' | 'pro' | 'ultra';
 
@@ -68,6 +69,48 @@ function fmtQty(pcs: number, ktn: number, unit: DisplayUnit, dec = 1): string {
 
 function fmtQtyBoth(pcs: number, ktn: number): string {
   return `**${fmtDec(ktn, 1)} Ktn** (${fmtInt(Math.round(pcs))} PCS)`;
+}
+
+/**
+ * Normalize common Indonesian typos/abbreviations so intent detection stays accurate.
+ */
+function normalizeQuery(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/\baoa\b|\bap\b/g, 'apa')
+    .replace(/\bdimna\b|\bdmn\b|\bdmana\b|\bdimn\b/g, 'dimana')
+    .replace(/\bmnu\b/g, 'menu')
+    .replace(/\btmbl\b|\btomb\b/g, 'tombol')
+    .replace(/\bdwnload\b|\bdonlod\b|\bdownlod\b|\bdownlaod\b|\bunduh\b/g, 'download')
+    .replace(/\bup\s*load\b|\buplod\b|\buploadan\b/g, 'upload')
+    .replace(/\beksport\b|\bexpor\b|\bexport\b|\bekpor\b/g, 'ekspor')
+    .replace(/\bgmn\b|\bgmna\b|\bbgmn\b|\bgimna\b/g, 'gimana')
+    .replace(/\bnyarinya\b|\bnyari\b|\bmencari\b|\bcariin\b/g, 'cari')
+    .replace(/\bhalmn\b|\bhalamn\b/g, 'halaman')
+    .replace(/\bbwh\b/g, 'bawah')
+    .replace(/\btmpat\b|\btmpt\b/g, 'tempat')
+    .replace(/\bsebela[hn]\b/g, 'sebelah')
+    .replace(/\bbrp\b|\bbrpa\b/g, 'berapa')
+    .replace(/\bkemenu\b/g, 'ke menu')
+    .replace(/\bketab\b/g, 'ke tab')
+    .replace(/\bbgmn\b|\bcara\s+pke\b/g, 'cara pakai')
+    .trim();
+}
+
+/**
+ * Strip quoted UI text (e.g. `('Tersimpan di browser: X/5 PDU dari Excel')`) before
+ * checking data intents so words like "5 PDU" inside a pasted quote do NOT cause
+ * false-positive PDU comparisons.
+ */
+function stripQuotedSegments(normalized: string): string {
+  return normalized
+    .replace(/`[^`]{4,}`/g, ' ')
+    .replace(/"[^"]{4,}"/g, ' ')
+    .replace(/'[^']{4,}'/g, ' ')
+    .replace(/\([^)]{6,}\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function detectPdus(q: string): PduId[] {
@@ -402,7 +445,7 @@ function buildRebalanceReply(input: LocalHerbiInput): string {
 }
 
 function buildCityCoverageAnalysis(input: LocalHerbiInput, q: string): string {
-  const { metrics, unit } = input;
+  const { metrics } = input;
   if (metrics.cities.length === 0) {
     return [
       '### Analisis Kota & Wilayah',
@@ -435,50 +478,81 @@ function buildCityCoverageAnalysis(input: LocalHerbiInput, q: string): string {
     return lines.join('\n');
   }
 
-  // Opportunity-weighted priority cities: low coverage * huge official outlet gap!
-  const lowPriority = metrics.cities
-    .filter((c) => c.coveragePct !== null && c.coveragePct < 35 && c.outletResmi >= 10)
-    .map((c) => ({ ...c, gap: Math.max(0, c.outletResmi - c.totalOutlet) }))
-    .sort((a, b) => b.gap - a.gap)
-    .slice(0, 5);
-
-  const topVol = [...metrics.cities].sort((a, b) => b.totalPcs - a.totalPcs).slice(0, 4);
+  const prio = computeRegionalPriorityReport(input.datasets);
+  const targetCities = prio.cities
+    .filter((c) => input.selectedPdu === 'all' || c.pduId === input.selectedPdu)
+    .filter((c) => c.priorityTier === 'Kritis' || c.priorityTier === 'Tinggi');
+  const lowPriority = targetCities.slice(0, 5);
   const anomalies = metrics.cities.filter((c) => c.coveragePct !== null && c.coveragePct > 100);
   const zeroNts = metrics.cities.filter((c) => c.outletResmi >= 15 && c.ntsOutlet === 0).slice(0, 5);
 
-  const lines: string[] = [
-    `### Strategi Kota & Cakupan Wilayah (${metrics.cities.length} kota aktif)`,
-    '\n### Kota Prioritas Wajib Digarap (Gap Terbesar)',
-  ];
+  const needDistProvs = prio.needsDistributorProvinces;
+  const assignedEmptyProvs = prio.assignedEmptyProvinces.filter(
+    (p) => input.selectedPdu === 'all' || p.assignedPdus.some((o) => o.id === input.selectedPdu)
+  );
+  const totalGapTop5 = lowPriority.reduce((s, c) => s + c.outletGap, 0);
+  const topCityLead = lowPriority[0];
 
+  const lines: string[] = [];
+
+  // Direct Answer First — Kota Prioritas
+  lines.push('### Kota Prioritas Utama');
   if (lowPriority.length > 0) {
-    for (const c of lowPriority) {
+    lowPriority.forEach((c, idx) => {
+      const tier = idx < 2 ? 'Prioritas Tinggi' : 'Menengah';
       lines.push(
-        `- **${c.kota}:** baru **${c.totalOutlet}/${c.outletResmi}** outlet (**${fmtPct(c.coveragePct, 1)}**) — potensi **${fmtInt(c.gap)} outlet belum order**`
+        `${idx + 1}. **${c.kota}** (${c.provinsi} · ${c.pduShortName}) — baru **${c.totalOutlet}/${c.outletResmi}** outlet (**${fmtPct(c.coveragePct, 1)}**), gap **${fmtInt(c.outletGap)} outlet belum order** *(${tier})*`
+      );
+    });
+  } else {
+    lines.push(`- Seluruh kota aktif pada filter ini memiliki cakupan di atas 35%; fokuskan ke **cross-sell produk** dan **provinsi kosong**.`);
+  }
+
+  // Direct Answer First — Provinsi yang Masih Kosong
+  lines.push('\n### Provinsi yang Masih Kosong');
+  if (assignedEmptyProvs.length > 0) {
+    lines.push(
+      `- **Sudah ada PDU, belum ada transaksi/upload (${assignedEmptyProvs.length} prov.):** ${assignedEmptyProvs.map((p) => `**${p.shortName}** (${p.assignedPdus.map((o) => o.shortName).join('/')})`).join(', ')}`
+    );
+  }
+  if (input.selectedPdu === 'all' && needDistProvs.length > 0) {
+    const highMarketEmpty = needDistProvs.filter((p) => p.priorityTier === 'Tinggi').map((p) => `**${p.shortName}**`);
+    const otherEmptyCount = Math.max(0, needDistProvs.length - highMarketEmpty.length);
+    lines.push(
+      `- **Belum punya distributor resmi (${needDistProvs.length} dari ${prio.totalProvinces} prov.):** prioritas pasar besar di ${highMarketEmpty.slice(0, 6).join(', ')}${otherEmptyCount > 0 ? `, serta **${otherEmptyCount} provinsi lain**` : ''}.`
+    );
+  }
+
+  if (zeroNts.length > 0 || anomalies.length > 0) {
+    lines.push('\n### Peluang & Catatan Tambahan');
+    if (zeroNts.length > 0) {
+      lines.push(
+        `- **Cross-sell Nitasan (0 outlet):** ${zeroNts.map((z) => `**${z.kota}**`).join(', ')}.`
       );
     }
-  } else {
-    lines.push('- Tidak ada kota dengan cakupan <35% pada filter ini.');
+    if (anomalies.length > 0) {
+      lines.push(
+        `- **Cek Master Outlet (>100%):** ${anomalies.slice(0, 4).map((a) => `**${a.kota}** (${fmtPct(a.coveragePct, 0)})`).join(', ')}.`
+      );
+    }
   }
 
-  lines.push('\n### Penopang Volume Terbesar');
-  for (const c of topVol) {
-    const share = metrics.totalRealisasiPcs > 0 ? (c.totalPcs / metrics.totalRealisasiPcs) * 100 : 0;
-    lines.push(
-      `- **${c.kota}:** ${fmtQty(c.totalPcs, c.totalKarton, unit)} (**${fmtPct(share, 1)}** total) · Repeat **${fmtPct(c.repeatPct, 0)}**`
+  // Concise Kesimpulan at the end
+  lines.push('\n### Kesimpulan');
+  const conclusionParts: string[] = [];
+  if (topCityLead) {
+    conclusionParts.push(
+      `Prioritaskan kunjungan ke **${lowPriority.slice(0, 3).map((c) => c.kota).join(', ')}** (total potensi **${fmtInt(totalGapTop5)} outlet resmi belum tergarap**)`
     );
   }
-
-  if (anomalies.length > 0) {
-    lines.push(
-      `\n**Anomali Master Outlet (>100%):** ${anomalies.map((a) => `**${a.kota}** (${fmtPct(a.coveragePct, 0)})`).join(', ')} — sinkronkan outlet baru ke Master Resmi.`
+  if (input.selectedPdu === 'all' && needDistProvs.length > 0) {
+    conclusionParts.push(
+      `sambil menyiapkan **distributor baru** untuk mengisi **${needDistProvs.length} provinsi kosong**`
     );
   }
-  if (zeroNts.length > 0) {
-    lines.push(
-      `**Peluang Cross-Sell Nitasan (0 outlet):** ${zeroNts.map((z) => z.kota).join(', ')} — dorong paket bundling bersama KSD/KHS.`
-    );
-  }
+  lines.push(
+    `${conclusionParts.length > 0 ? conclusionParts.join(', ') + '.' : 'Lengkapi data transaksi 5 PDU agar prioritas makin presisi.'} Lihat rincian gabungan lengkapnya di tab **Wilayah Prioritas** pada navigasi atas.`
+  );
 
   return lines.join('\n');
 }
@@ -643,14 +717,17 @@ function buildPduComparison(input: LocalHerbiInput, mentionedPdus: PduId[]): str
     const delta = st.deltaPct !== null ? ` (${st.deltaPct >= 0 ? '+' : ''}${fmtPct(st.deltaPct, 1)})` : '';
     const status = d.hasSalesData ? 'Lengkap' : 'Baru Stok';
     lines.push(
-      `- **${p.nama}** [${status} · ${p.regionLabel}]: Realisasi **${d.hasSalesData ? fmtQty(salesPcs, salesKtn, unit) : '—'}** · Stok Akhir **${fmtQty(st.curPcs, st.curKtn, unit)}**${delta}`
+      `- **${p.nama}** — ${status}`
+    );
+    lines.push(
+      `  - Realisasi: **${d.hasSalesData ? fmtQty(salesPcs, salesKtn, unit) : '—'}** · Stok Akhir: **${fmtQty(st.curPcs, st.curKtn, unit)}**${delta}`
     );
   }
 
   const missingSales = PDU_PROFILES.filter((p) => !datasets[p.id].hasSalesData);
   if (missingSales.length > 0 && mentionedPdus.length < 2) {
     lines.push(
-      `\n**Catatan Kelengkapan:** **${missingSales.map((m) => m.shortName).join(', ')}** belum memiliki file transaksi penjualan lengkap — upload Excel asli untuk membuka analisis kota, outlet, dan salesman mereka.`
+      `\n**Catatan Kelengkapan:** **${missingSales.map((m) => m.shortName).join(', ')}** belum memiliki file transaksi penjualan lengkap. Upload Excel asli lewat tombol **Upload Excel** untuk membuka analisis kota, outlet, dan salesman mereka.`
     );
   }
   return lines.join('\n');
@@ -794,23 +871,170 @@ function buildActionPlan(input: LocalHerbiInput): string {
   return ['### Rencana Aksi Strategis 30 Hari', ...actions].join('\n');
 }
 
-function buildUploadGuide(): string {
+function buildUploadGuide(input?: LocalHerbiInput): string {
+  const uploadedPdus = input
+    ? PDU_PROFILES.filter((p) => input.datasets[p.id]?.source === 'uploaded')
+    : [];
+  const statusLine = input
+    ? `Saat ini tersimpan: **${uploadedPdus.length}/5 PDU dari Excel**${uploadedPdus.length > 0 ? ` (${uploadedPdus.map((p) => p.shortName).join(', ')})` : ''}.`
+    : 'Status penyimpanan dapat dilihat di baris footer paling bawah halaman.';
+
   return [
-    '### Panduan Upload Excel & Update Desember',
-    '- Klik tombol **Upload Excel** di kanan atas → pilih file `.xlsx`/`.xls`/`.csv` dari salah satu 5 PDU.',
-    '- Sistem otomatis **menggabungkan per bulan**: saat file **Desember** diupload nanti, data Mei–November tetap utuh dan tidak hilang.',
-    '- Format khusus yang sudah ditangani otomatis:',
-    '  - **Bina Mitra:** kolom tanggal tertukar & typo `nitasa`, `BOX/DZ/SLOP=12` (KSD).',
-    '  - **Binaya:** `BOX=1` (KHS), `PACK=12` (KSD).',
-    '  - **Bouty:** kolom `Satuan` berisi angka qty, `SLOP=6` (NTS).',
-    '  - **Parama:** kode `BRG000xxxx` & typo `SEPTEBER`.',
-    '  - **DJS:** `NOJNL`, `KODECUST`, `KODESAL`, `POT=1`, `DZN=12`.',
-    '- Cek status tersimpan di **footer bawah halaman** (`Tersimpan di browser: X/5 PDU dari Excel`) dan download cadangan lewat **Master Excel**.',
+    '### Panduan Upload & Arsip File Excel',
+    `- Klik tombol **Upload Excel** di pojok kanan atas → pilih file \`.xlsx\`, \`.xls\`, atau \`.csv\`.`,
+    `- **Multi-sheet otomatis:** sistem membaca beberapa sheet sekaligus secara paralel (Selling-In, Selling-Out, dan Stok) serta otomatis mengenali PDU (Bina Mitra, Binaya, Bouty, Parama, DJS).`,
+    `- **Cek file lama vs terbaru:** di jendela **Upload Excel**, buka tab **File Tersimpan** untuk melihat nama file, waktu upload, label **Terbaru · Aktif** atau **File Lama**, serta tombol **Unduh Asli**.`,
+    `- **Cadangan data:** klik tombol **Master Excel** di baris filter atas (sebelah **Audit Stok** & **Ekspor CSV**) untuk mengunduh 1 file gabungan.`,
+    `- ${statusLine}`,
+  ].join('\n');
+}
+
+function buildAppNavigationGuide(qFull: string, input: LocalHerbiInput): string {
+  const uploadedPdus = PDU_PROFILES.filter((p) => input.datasets[p.id]?.source === 'uploaded');
+  const lines: string[] = [];
+
+  const asksFooter = /footer|tersimpan di browser|status tersimpan|bawah halaman|x\/5/.test(qFull);
+  const asksMasterExcel = /master\s*excel|cadangan|backup/.test(qFull);
+  const asksCsv = /\bcsv\b|ekspor\s*csv|spreadsheet/.test(qFull);
+  const asksPdf = /\bpdf\b|ekspor\s*pdf|cetak/.test(qFull);
+  const asksFileHistory = /file\s+(?:\w+\s+){0,2}(tersimpan|lama|baru|aktif|riwayat)|nama\s+file|riwayat\s*upload|unduh\s*asli|arsip/.test(qFull);
+  const asksAudit = /audit\s*stok|rekonsiliasi|selisih\s*stok/.test(qFull);
+  const asksMetaAds = /meta\s*ads|iklan|ads\b|roi|anggaran|budget/.test(qFull);
+  const asksTheme = /tema|dark\s*mode|gelap|terang|warna/.test(qFull);
+  const asksUploadBtn = /upload\s*excel|aturan\s*&?\s*alias|data\s*master/.test(qFull);
+
+  // Build laser-focused step-by-step response matching exact elements mentioned
+  const matchedSpecific =
+    asksFooter ||
+    asksMasterExcel ||
+    asksCsv ||
+    asksPdf ||
+    asksFileHistory ||
+    asksAudit ||
+    asksMetaAds ||
+    asksTheme ||
+    asksUploadBtn;
+
+  if (matchedSpecific) {
+    lines.push('### Lokasi Menu & Tombol yang Anda Cari');
+
+    if (asksFooter) {
+      lines.push(
+        `- **Status Tersimpan di Footer** *(bukan menu yang diklik)*:`
+      );
+      lines.push(
+        `  - Gulir (**scroll**) halaman ke **paling bawah** sampai baris kaki halaman.`
+      );
+      lines.push(
+        `  - Di sebelah kanan bawah tertulis \`Tersimpan di browser: ${uploadedPdus.length}/5 PDU dari Excel\`, lengkap dengan nama file aktif saat 1 PDU dipilih.`
+      );
+    }
+
+    if (asksMasterExcel) {
+      lines.push(`- **Tombol Master Excel** *(download cadangan gabungan 5 PDU)*:`);
+      lines.push(
+        `  - Letaknya di **baris tombol tepat di bawah menu atas**, sejajar kanan bersama **Audit Stok**, **Ekspor CSV**, dan **Ekspor PDF**.`
+      );
+      lines.push(
+        `  - Juga tersedia di dalam jendela **Upload Excel** pada bagian tombol **Master Excel**.`
+      );
+    }
+
+    if (asksFileHistory || (asksUploadBtn && !asksFooter && !asksMasterExcel)) {
+      lines.push(`- **Jendela Upload Excel** *(pojok kanan atas)*:`);
+      lines.push(`  - Tab **Upload Excel**: unggah file Excel multi-sheet baru.`);
+      lines.push(
+        `  - Tab **File Tersimpan**: cek **Terbaru · Aktif** vs **File Lama**, nama file, waktu upload, **Unduh Asli**, atau **Hapus**.`
+      );
+      lines.push(`  - Tab **Data Master**: lihat Master Outlet Resmi & 9 SKU.`);
+      lines.push(`  - Tab **Aturan & Alias**: atur konversi satuan & alias nama produk.`);
+    }
+
+    if (asksCsv) {
+      lines.push(`- **Tombol Ekspor CSV**:`);
+      lines.push(
+        `  - Ada di **baris tombol di bawah menu atas**, tepat di sebelah kanan **Master Excel** dan sebelah kiri **Ekspor PDF**.`
+      );
+      lines.push(`  - Isi CSV otomatis mengikuti tab & filter aktif yang sedang dibuka.`);
+    }
+
+    if (asksPdf) {
+      lines.push(`- **Tombol Ekspor PDF**:`);
+      lines.push(
+        `  - Tombol gelap di **baris aksi di bawah menu atas**, di sebelah kanan **Ekspor CSV**.`
+      );
+    }
+
+    if (asksAudit) {
+      lines.push(`- **Tombol Audit Stok**:`);
+      lines.push(
+        `  - Ada di **baris aksi di bawah menu atas**, di sebelah kiri **Master Excel** (berikon papan centang).`
+      );
+    }
+
+    if (asksMetaAds) {
+      lines.push(`- **Menu Meta Ads**:`);
+      lines.push(
+        `  - Klik tab **Meta Ads** di **bilah navigasi paling atas** (paling kanan setelah **Produk**).`
+      );
+      lines.push(
+        `  - Di dalamnya ada kesimpulan area kosong, rekomendasi anggaran otomatis, filter **Kategori Produk**, dan kalkulator proyeksi ROI.`
+      );
+    }
+
+    if (asksTheme) {
+      lines.push(`- **Tombol Tema**:`);
+      lines.push(
+        `  - Di **baris aksi di bawah menu atas**, paling kanan setelah tombol **Intro** (untuk mode Terang, Gelap, dan pilihan warna).`
+      );
+    }
+
+    if (asksFooter && uploadedPdus.length > 0) {
+      lines.push('\n### File Aktif Saat Ini');
+      for (const p of uploadedPdus) {
+        const d = input.datasets[p.id];
+        lines.push(`- **${p.shortName}:** \`${d.fileName || 'File Excel'}\``);
+      }
+    }
+
+    return lines.join('\n');
+  }
+
+  // General full app navigation overview when user asks "menu apa saja" / "dimana"
+  return [
+    '### Peta Menu Dashboard Herbacore',
+    '- **Navigasi Atas (8 Menu):**',
+    '  - **Ringkasan** — Angka utama, barang masuk vs penjualan keluar, target kuartal, dan tren bulanan.',
+    '  - **Distributor** — Perbandingan laporan 5 distributor berdampingan.',
+    '  - **Wilayah** — Peta 3D Indonesia (**Semua 5 PDU**) & peta per kota saat memilih distributor (misalnya **Bina Mitra**).',
+    '  - **Wilayah Prioritas** — Rekomendasi gabungan **5 distributor**: peta perluasan 38 provinsi, radar kota kosong, provinsi butuh distributor baru, & daftar kota prioritas.',
+    '  - **Stok** — Stok akhir, perkiraan tahan berapa bulan, saran tambah stok, dan **Cek Kecocokan Stok** (`Cocok · 0 PCS` / `Tidak Cocok`).',
+    '  - **Outlet** — Jangkauan toko resmi, beli lagi, lama tak order, dan peringkat sales.',
+    '  - **Produk** — Performa 9 produk & **Kategori Produk**.',
+    '  - **Meta Ads** — Area kosong, saran anggaran iklan, & kalkulator perkiraan untung.',
+    '- **Tombol Aksi (di bawah menu atas):** **Cek Stok**, **Master Excel**, **Ekspor CSV**, **Ekspor PDF**, **Intro**, dan **Tema**.',
+    '- **Pojok Kanan Atas:** **Upload Excel** (berisi tab **Upload Excel**, **File Tersimpan**, **Data Acuan**, dan **Aturan & Alias**).',
+    `- **Bagian Paling Bawah:** info status \`Tersimpan di browser: ${uploadedPdus.length}/5 distributor dari Excel\`.`,
+  ].join('\n');
+}
+
+function buildMetaAdsReply(): string {
+  return [
+    '### Menu Strategi Meta Ads',
+    '- Klik menu **Meta Ads** di **bilah navigasi paling atas** (sebelah kanan **Produk**).',
+    '- Fitur di dalamnya:',
+    '  - **Kesimpulan Area Kosong:** otomatis membaca area/provinsi yang belum tergarap dari laporan 5 PDU.',
+    '  - **Rekomendasi Anggaran & Targeting:** saran alokasi budget iklan & kota/produk prioritas.',
+    '  - **Filter Kategori Produk:** fokuskan rekomendasi iklan ke kategori produk tertentu.',
+    '  - **Kalkulator Proyeksi ROI:** simulasi interaktif estimasi penjualan berdasarkan anggaran iklan.',
+    '- Untuk mengekspor tabel rekomendasinya ke spreadsheet, klik **Ekspor CSV** saat sedang berada di tab **Meta Ads**.',
   ].join('\n');
 }
 
 /**
- * Trim or enrich sections based on selected intelligence depth so every mode genuinely changes output.
+ * Trim or enrich sections based on selected intelligence depth.
+ * Focused single-topic intents (navigation, upload, unit calc, specific SKU/city/month)
+ * stay strictly on-topic even in Pro/Ultra mode.
  */
 function shapeByIntelligenceLevel(
   level: IntelligenceLevel,
@@ -822,26 +1046,29 @@ function shapeByIntelligenceLevel(
     wantsRebalance: boolean;
     wantsAnomaly: boolean;
     wantsStrategy: boolean;
+    isFocused: boolean;
   }
 ): string {
+  if (flags.isFocused && sections.length > 0) {
+    return sections.slice(0, 2).join('\n\n');
+  }
+
   if (level === 'cepat') {
     const primary = sections[0] || buildExecutiveBriefing(input);
     const lines = primary
       .split('\n')
       .map((l) => l.trimEnd())
       .filter((l) => l.trim().length > 0);
-    // Keep heading + max 2 most informative lines for instant executive scan
-    const compact = lines.slice(0, 3);
-    return `${compact.join('\n')}\n\n*Mode **Cepat** · pilih **Pro/Ultra** untuk bedah lengkap & prediksi.*`;
+    const compact = lines.slice(0, 4);
+    return `${compact.join('\n')}\n\n*Mode **Cepat** · pilih **Pro/Ultra** untuk bedah lebih dalam.*`;
   }
 
   if (level === 'seimbang') {
     const primary = sections.slice(0, 2);
     if (primary.length === 0) return buildExecutiveBriefing(input);
-    // Keep up to 6 lines per section for clean balanced length
     const trimmed = primary.map((sec) => {
       const lines = sec.split('\n').filter((l) => l.trim().length > 0);
-      return lines.slice(0, 7).join('\n');
+      return lines.slice(0, 8).join('\n');
     });
     return trimmed.join('\n\n');
   }
@@ -849,7 +1076,7 @@ function shapeByIntelligenceLevel(
   if (level === 'pro') {
     const enriched = [...sections];
     if (enriched.length === 0) enriched.push(buildExecutiveBriefing(input));
-    if (!flags.wantsAnomaly && enriched.length < 3) {
+    if (!flags.wantsAnomaly && enriched.length < 2) {
       enriched.push(buildAnomalyAudit(input));
     }
     if (!flags.wantsStrategy && enriched.length < 3) {
@@ -858,19 +1085,22 @@ function shapeByIntelligenceLevel(
     return enriched.slice(0, 3).join('\n\n');
   }
 
-  // 'ultra': full predictive intelligence briefing (adds 30–90d stock forecast, rebalance & action plan)
+  // 'ultra': enrich deeply WITHOUT drifting off-topic onto unrelated stock/rebalance reports
   const ultraSections = [...sections];
   if (ultraSections.length === 0) ultraSections.push(buildExecutiveBriefing(input));
-  if (!flags.wantsStock && !flags.wantsScenario && !flags.wantsRebalance) {
+  const isBroadOverview = sections.length === 0;
+  const shouldAddStock =
+    isBroadOverview || flags.wantsStock || flags.wantsRebalance;
+  if (shouldAddStock && !flags.wantsStock && !flags.wantsScenario && !flags.wantsRebalance) {
     ultraSections.push(buildStockAnalysis(input, []));
   }
-  if (!flags.wantsRebalance && ultraSections.length < 4) {
+  if (shouldAddStock && !flags.wantsRebalance && ultraSections.length < 3) {
     ultraSections.push(buildRebalanceReply(input));
   }
-  if (!flags.wantsAnomaly && ultraSections.length < 4) {
+  if (isBroadOverview && !flags.wantsAnomaly && ultraSections.length < 3) {
     ultraSections.push(buildAnomalyAudit(input));
   }
-  if (!flags.wantsStrategy && ultraSections.length < 5) {
+  if (isBroadOverview && !flags.wantsStrategy && ultraSections.length < 4) {
     ultraSections.push(buildActionPlan(input));
   }
 
@@ -878,36 +1108,58 @@ function shapeByIntelligenceLevel(
 }
 
 /**
- * Main Local Analytical Engine — runs 100% client-side with zero API keys or billing.
+ * Main Local Analytical Engine — runs 100% client-side as a smart fallback when offline.
  */
 export function generateLocalHerbiReply(input: LocalHerbiInput): string {
-  const q = input.query.toLowerCase().trim();
+  const qFull = normalizeQuery(input.query);
+  const qClean = stripQuotedSegments(qFull);
   const level: IntelligenceLevel = input.intelligenceLevel || 'seimbang';
 
   // 1. Unit conversion calculator takes priority when user types qty + unit
-  const calc = tryUnitCalculator(q);
+  const calc = tryUnitCalculator(qClean || qFull);
   if (calc) return calc;
 
   // 2. Greeting / capability inquiry
-  if (/^(halo|hai|hi|hello|pagi|siang|sore|malam|assalam|tes|test)\b/.test(q) && q.split(/\s+/).length <= 4) {
+  if (/^(halo|hai|hi|hello|pagi|siang|sore|malam|assalam|tes|test)\b/.test(qFull) && qFull.split(/\s+/).length <= 4) {
     const modeLabel =
       level === 'cepat' ? 'Cepat' : level === 'seimbang' ? 'Seimbang' : level === 'pro' ? 'Pro' : 'Ultra';
     return [
-      `Halo! Saya **Herbi** (mode **${modeLabel}** · analis lokal gratis tanpa API key).`,
+      `Halo! Saya **Herbi** (mode **${modeLabel}**).`,
       `- Pantauan aktif: **${input.metrics.periodLabel}** · Realisasi ${fmtQtyBoth(input.metrics.totalRealisasiPcs, input.metrics.totalRealisasiKarton)} · Stok Akhir **${fmtDec(input.metrics.totalStockNovKarton, 1)} Ktn**.`,
-      `- Coba tanya: **"prediksi stok 30-90 hari & ROP"**, **"simulasi stok jika naik 25%"**, **"realokasi stok antar PDU"**, **"kota wajib digarap"**, atau **"5 slop nitasan berapa pcs"**.`,
+      `- Anda bisa tanya soal **data & prediksi stok**, **kota prioritas**, **outlet dormant**, **lokasi menu/tombol**, atau **konversi satuan** (mis. \`5 slop nitasan berapa pcs\`).`,
     ].join('\n');
   }
 
+  // 3. Dedicated App Navigation / "di menu apa" / "dimana tombol X" intent
+  // Tightened so data/strategy questions mentioning "ke menu" or "cari di aplikasi" are NEVER hijacked!
+  const asksNavQuestion =
+    /\b(menu apa(\s+saja)?|dimana|di mana|cari\s+(menu|tombol|fitur)|menu\s+mana|tombol apa|tombol mana|letak|lokasi|sebelah mana|halaman mana|tab apa|tab mana|footer|scroll)\b/.test(qFull) ||
+    /\b(file\s+(?:\w+\s+){0,2}(lama|baru|tersimpan)|ekspor csv|ekspor pdf|master excel|unduh asli|tersimpan di browser)\b/.test(qFull);
+
+  const hasDataOrStrategyTopic =
+    /\b(bandingkan|analisis|hitung|prediksi|simulasi|realokasi|berapa\s+(stok|penjualan|outlet|omzet|volume)|daftar outlet|siapa salesman|prioritas|daerah|wilayah|kota|provinsi|cakupan|area|garap|stok|kritis|habis|doi|rop|dormant|repeat|produk|sku|distributor|pdu|trend|tren|anomali|selisih|rekomendasi|strategi|rencana|saran|solusi)\b/.test(qClean);
+
+  const isPureSpecificButton =
+    /\b(footer|tersimpan di browser|file\s+(?:\w+\s+){0,2}(lama|baru|tersimpan)|ekspor csv|ekspor pdf|master excel|unduh asli|tombol tema|dark\s*mode)\b/.test(qFull);
+
+  if ((asksNavQuestion && !hasDataOrStrategyTopic) || (isPureSpecificButton && !/\b(prioritas|daerah|wilayah|kota|prediksi|bandingkan)\b/.test(qClean))) {
+    return buildAppNavigationGuide(qFull, input);
+  }
+
+  // 4. Data intents use quote-stripped text so pasted UI labels never trigger false matches
+  const q = qClean || qFull;
   const mentionedPdus = detectPdus(q);
   const mentionedMonths = detectMonths(q);
   const sections: string[] = [];
 
+  const wantsMetaAds = /\b(meta\s*ads|iklan|kalkulator\s*roi|\broi\b|budget\s*iklan|anggaran\s*iklan)\b/.test(q);
   const wantsScenario = /simulasi|skenario|jika.*(naik|turun)|optimis|konservatif|proyeksi.*\d+%|forecast.*(naik|turun)/.test(q);
   const wantsRebalance = /realokasi|transfer|pindah.*stok|rebalance|surplus|silang/.test(q);
   const wantsExec = /ringkas|summary|temuan|ikhtisar|insight|gambaran|kondisi|overview|penting|highlight/.test(q);
-  const wantsStock = /stok|stock|kritis|habis|kosong|po\b|buffer|ketahanan|doi|sisa|prediksi|forecast|rop|reorder/.test(q);
-  const wantsCity = /kota|wilayah|provinsi|cakupan|coverage|area|garap|peta|surabaya|malang|jember|gresik|sidoarjo|kediri|banyuwangi|lumajang|blitar|bondowoso|jombang|pasuruan|mojokerto|pamekasan|situbondo|sumenep|tuban|tulungagung|lamongan|madiun|magetan|nganjuk|ngawi|probolinggo|sampang|trenggalek|bangkalan|denpasar|sukoharjo|ambon|lombok/.test(q);
+  const wantsStock =
+    /\b(stok|stock|kritis|habis|po|buffer|ketahanan|doi|sisa|prediksi|forecast|rop|reorder)\b/.test(q) ||
+    (/\bkosong\b/.test(q) && !/\b(provinsi|kota|daerah|wilayah|area|peta|pulau|distributor)\b/.test(q));
+  const wantsCity = /kota|daerah|wilayah|provinsi|cakupan|coverage|area|garap|peta|surabaya|malang|jember|gresik|sidoarjo|kediri|banyuwangi|lumajang|blitar|bondowoso|jombang|pasuruan|mojokerto|pamekasan|situbondo|sumenep|tuban|tulungagung|lamongan|madiun|magetan|nganjuk|ngawi|probolinggo|sampang|trenggalek|bangkalan|denpasar|sukoharjo|ambon|lombok/.test(q);
   const wantsDormant = /dormant|pasif|berhenti|reaktivasi|repeat|loyal|retensi|channel|apotek|pbf|toko obat|klinik/.test(q);
   const wantsProduct = /produk|sku|kapsida|ksd|khs|nitasan|nts|ambesir|salep|velpo|bauran|varian|herbal|kategori|availability/.test(q);
   const wantsSalesman = /sales|salesman|tenaga penjual|peringkat|ranking|top sales|coaching|tim/.test(q);
@@ -915,25 +1167,42 @@ export function generateLocalHerbiReply(input: LocalHerbiInput): string {
   const wantsTrend = mentionedMonths.length >= 2 || /tren|trend|bulanan|bulan\s*terbaik|terlemah|tertinggi|terendah|peak|naik\s*turun|selisih\s*si|selling[\s-]*in/.test(q);
   const wantsAnomaly = /anomali|error|aneh|janggal|kualitas\s*data|belum\s*lengkap|cek\s*data|audit/.test(q);
   const wantsStrategy = /strategi|rekomendasi|aksi|action\s*plan|rencana|saran|solusi|harus\s*apa|prioritas/.test(q);
-  const wantsUpload = /upload|excel|desember|format|simpan|tersimpan|konversi|satuan|master\s*excel/.test(q);
+  const wantsUpload = /upload|excel|desember|format|simpan|tersimpan|konversi|satuan/.test(q);
 
+  if (wantsMetaAds) sections.push(buildMetaAdsReply());
   if (wantsScenario) sections.push(buildStockScenarioReply(input, q));
   if (wantsRebalance) sections.push(buildRebalanceReply(input));
   if (wantsComparePdu) sections.push(buildPduComparison(input, mentionedPdus));
   if (wantsTrend) sections.push(buildMonthlyTrendAnalysis(input, mentionedMonths));
   if (wantsStock && !wantsScenario && !wantsRebalance) sections.push(buildStockAnalysis(input, mentionedPdus));
-  if (wantsCity) sections.push(buildCityCoverageAnalysis(input, q));
+  if (wantsCity && !wantsMetaAds) sections.push(buildCityCoverageAnalysis(input, q));
   if (wantsDormant) sections.push(buildDormantAndRepeatAnalysis(input));
   if (wantsProduct) sections.push(buildProductAnalysis(input, q));
   if (wantsSalesman) sections.push(buildSalesmanAnalysis(input));
   if (wantsAnomaly) sections.push(buildAnomalyAudit(input));
-  if (wantsStrategy && !wantsStock && !wantsCity && !wantsScenario && !wantsRebalance) {
+  if (wantsStrategy && !wantsStock && !wantsCity && !wantsScenario && !wantsRebalance && !wantsMetaAds) {
     sections.push(buildActionPlan(input));
   }
-  if (wantsUpload) sections.push(buildUploadGuide());
+  if (wantsUpload && !wantsMetaAds) sections.push(buildUploadGuide(input));
   if (wantsExec && sections.length === 0) sections.push(buildExecutiveBriefing(input));
 
-  if (wantsUpload && sections.length === 1) return sections[0];
+  if (sections.length === 0) {
+    return [
+      '### Maaf, Saya Belum Menangkap Inti Pertanyaan Anda',
+      'Coba perjelas dengan salah satu contoh ini agar saya jawab tepat sasaran:',
+      '- **Lokasi menu / tombol:** *"dimana cek file excel lama vs baru?"*, *"ekspor csv di menu apa?"*, *"status tersimpan di footer itu dimana?"*',
+      '- **Analisis data:** *"prediksi stok 30–90 hari & ROP"*, *"kota prioritas wajib digarap"*, *"bandingkan 5 PDU"*, *"outlet dormant prioritas"*',
+      '- **Konversi satuan:** *"5 slop nitasan berapa pcs?"*',
+    ].join('\n');
+  }
+
+  const isFocused =
+    (wantsUpload && sections.length === 1) ||
+    (wantsMetaAds && sections.length === 1) ||
+    (wantsCity && sections.length === 1) ||
+    (wantsProduct && sections.length === 1 && detectSkus(q).length === 1) ||
+    (wantsTrend && mentionedMonths.length >= 2 && sections.length === 1) ||
+    (wantsSalesman && sections.length === 1);
 
   return shapeByIntelligenceLevel(level, sections, input, {
     wantsStock,
@@ -941,5 +1210,6 @@ export function generateLocalHerbiReply(input: LocalHerbiInput): string {
     wantsRebalance,
     wantsAnomaly,
     wantsStrategy,
+    isFocused,
   });
 }

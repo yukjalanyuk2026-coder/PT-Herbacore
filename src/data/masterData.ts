@@ -137,31 +137,31 @@ export const HERBAL_CATEGORIES: HerbalCategoryDef[] = [
   {
     id: 'all',
     label: 'Semua Produk',
-    desc: 'Seluruh 9 SKU Master PT Herbacore',
+    desc: 'Semua 9 produk utama PT Herbacore',
     skuCodes: PRODUCT_MASTER.map((p) => p.kode),
   },
   {
     id: 'kapsida',
     label: 'Kapsida',
-    desc: 'Seri pembersih darah & kesehatan kulit',
+    desc: 'Produk untuk kesehatan kulit & bersihkan darah',
     skuCodes: ['K05BT', 'K09BL', 'K09BT60'],
   },
   {
     id: 'nitasan',
     label: 'Nitasan',
-    desc: 'Seri kesehatan wanita & vitalitas',
+    desc: 'Produk untuk kesehatan wanita & kebugaran',
     skuCodes: ['H01BS', 'H14BT50'],
   },
   {
     id: 'ambesir',
     label: 'Ambesir',
-    desc: 'Seri perawatan wasir herbal',
+    desc: 'Produk herbal untuk keluhan wasir',
     skuCodes: ['K08BT12', 'K08BT24'],
   },
   {
     id: 'salep-velpo',
     label: 'Salep & Velpo',
-    desc: 'Perawatan kulit topikal & varian khusus',
+    desc: 'Salep kulit oles & varian lainnya',
     skuCodes: ['K07POT7', 'K04BT'],
   },
 ];

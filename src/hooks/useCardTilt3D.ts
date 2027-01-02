@@ -87,23 +87,22 @@ export function useCardTilt3D() {
       const isSubtle = activeCard.classList.contains('report-card-3d-subtle');
       const area = rect.width * rect.height;
 
-      // Richer adaptive 3D angles: compact stat cards feel sculpted and deep,
-      // wide hero banners tilt gracefully so dense numbers stay crisp to read.
-      const maxAngle = isSubtle ? 2.8 : area > 220000 ? 4.8 : area > 95000 ? 8.2 : 11.5;
-      const scale = isSubtle ? 1.008 : area > 120000 ? 1.022 : 1.036;
-      const lift = isSubtle ? -3 : area > 120000 ? -5 : -8;
-      const zLift = isSubtle ? 8 : area > 120000 ? 14 : 22;
+      // Composed executive 3D angles: crisp and tactile without distracting tilt
+      const maxAngle = isSubtle ? 2.1 : area > 220000 ? 3.2 : area > 95000 ? 5.0 : 6.4;
+      const scale = isSubtle ? 1.004 : area > 120000 ? 1.011 : 1.018;
+      const lift = isSubtle ? -2 : area > 120000 ? -3.5 : -5;
+      const zLift = isSubtle ? 6 : area > 120000 ? 10 : 14;
 
       const rx = -dy * maxAngle * 2;
       const ry = dx * maxAngle * 2;
 
       // Directional shadow shifts opposite the lifted corner for physical depth
-      const shadowSpread = isSubtle ? 16 : 22;
+      const shadowSpread = isSubtle ? 12 : 16;
       const sx = (-dx * shadowSpread).toFixed(1);
-      const sy = (18 - dy * 14).toFixed(1);
+      const sy = (15 - dy * 10).toFixed(1);
 
       // Subtle inner parallax offset for .stat-val-3d figures
-      const parallaxStrength = isSubtle ? 3 : 5.5;
+      const parallaxStrength = isSubtle ? 2.2 : 3.8;
       const innerX = (dx * parallaxStrength).toFixed(2);
       const innerY = (dy * parallaxStrength).toFixed(2);
 
@@ -118,7 +117,7 @@ export function useCardTilt3D() {
       activeCard.style.setProperty('--tilt-py', `${innerY}px`);
       activeCard.style.setProperty('--tilt-gx', `${(px * 100).toFixed(1)}%`);
       activeCard.style.setProperty('--tilt-gy', `${(py * 100).toFixed(1)}%`);
-      activeCard.style.setProperty('--tilt-glare', isSubtle ? '0.26' : '0.62');
+      activeCard.style.setProperty('--tilt-glare', isSubtle ? '0.2' : '0.46');
       activeCard.setAttribute('data-tilting', 'true');
     };
 

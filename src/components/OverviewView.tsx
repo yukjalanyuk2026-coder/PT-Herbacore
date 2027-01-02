@@ -21,8 +21,16 @@ import {
   AlertTriangle,
   Box,
   BarChart3,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ListChecks,
   TrendingUp,
   TrendingDown,
+  Filter,
+  Building2,
+  MapPin,
+  X,
 } from 'lucide-react';
 import { CombinedViewMetrics } from '../lib/analytics';
 import { DisplayUnit, NavTab, PduDataset, PduId } from '../types/data';
@@ -34,10 +42,14 @@ import {
   fmtRupiahCompact,
   unitSuffix,
 } from '../lib/format';
-import { PDU_PROFILES } from '../data/masterData';
+import { PDU_PROFILES, PRODUCT_MAP } from '../data/masterData';
+import { computeRegionalPriorityReport } from '../lib/regionalPriority';
+import { estimateStockoutInfo } from '../lib/followUpTracker';
 import { AnimatedNumber, Donut3DChart } from './Chart3DVisuals';
 import InteractiveColumn3D, { Column3DDatum, Column3DSeries } from './InteractiveColumn3D';
 import TargetAchievementPanel from './TargetAchievementPanel';
+import MultiYearTrendChart from './MultiYearTrendChart';
+import { pickPulseClass, usePulseTransition } from '../lib/usePulseTransition';
 
 interface OverviewViewProps {
   metrics: CombinedViewMetrics;
@@ -47,9 +59,11 @@ interface OverviewViewProps {
   onSelectPdu: (id: PduId | 'all') => void;
   onNavigate: (tab: NavTab) => void;
   onOpenUpload: (pduId?: PduId) => void;
+  presentationMode?: boolean;
 }
 
 type TrendMode = 'volume' | 'kategori' | 'outlet';
+type AnomalyFilter = 'all' | 'anomalies' | 'distributor' | 'wilayah';
 
 export default function OverviewView({
   metrics,
@@ -59,11 +73,34 @@ export default function OverviewView({
   onSelectPdu,
   onNavigate,
   onOpenUpload,
+  presentationMode = false,
 }: OverviewViewProps) {
   const [chartMode, setChartMode] = useState<TrendMode>('volume');
   const [trendView, setTrendView] = useState<'2d' | '3d'>('2d');
   const [stockView, setStockView] = useState<'3d' | '2d'>('3d');
+  const [anomalyFilter, setAnomalyFilter] = useState<AnomalyFilter>('all');
+  const [showMoreCharts, setShowMoreCharts] = useState(false);
   const suffix = unitSuffix(unit);
+
+  const metricSignature = [
+    selectedPdu,
+    metrics.selectedYear,
+    metrics.selectedMonth,
+    unit,
+    Math.round(metrics.totalRealisasiPcs),
+    Math.round(metrics.totalSellingInNetto),
+    metrics.outletTransaksi,
+    Math.round(metrics.totalStockNovPcs),
+  ].join('|');
+  const metricTick = usePulseTransition(metricSignature);
+  const pduFilterTick = usePulseTransition(`${metricSignature}|${anomalyFilter}`);
+  const anomalyTick = usePulseTransition(`${anomalyFilter}|${metrics.selectedYear}|${metrics.selectedMonth}|${selectedPdu}`);
+
+  const heroPulseClass = pickPulseClass(metricTick, 'hero-metric-update-a', 'hero-metric-update-b');
+  const heroTextPulseClass = pickPulseClass(metricTick, 'metric-text-fade-a', 'metric-text-fade-b');
+  const metricCardPulseClass = pickPulseClass(metricTick, 'metric-update-a', 'metric-update-b');
+  const pduCardPulseClass = pickPulseClass(pduFilterTick, 'metric-update-a', 'metric-update-b');
+  const anomalyPanelPulseClass = pickPulseClass(anomalyTick, 'metric-update-a', 'metric-update-b');
 
   // Full multi-month sales comparison ALWAYS sourced from metrics.allMonthly
   const comparisonData = useMemo(() => {
@@ -200,31 +237,31 @@ export default function OverviewView({
             ...(r.momPct !== null
               ? [
                   {
-                    label: 'MoM',
+                    label: 'vs Bln Lalu',
                     value: `${r.momPct >= 0 ? '+' : ''}${fmtPct(r.momPct, 1)}`,
                     tone: (r.momPct >= 0 ? 'teal' : 'rose') as 'teal' | 'rose',
                   },
                 ]
               : []),
             ...(absorption !== null
-              ? [{ label: 'Serapan SI', value: fmtPct(absorption, 0), tone: 'slate' as const }]
+              ? [{ label: 'Terjual vs Masuk', value: fmtPct(absorption, 0), tone: 'slate' as const }]
               : []),
           ],
           insight:
             r.sellingIn > 0
               ? gap >= 0
-                ? `Selisih stok jalur masuk +${unit === 'karton' ? fmtDec(gap, 1) : fmtInt(gap)} ${suffix} (Selling-In lebih tinggi dari realisasi keluar).`
-                : `Penyerapan pasar kuat: realisasi keluar melebihi pasokan Selling-In sebesar ${unit === 'karton' ? fmtDec(Math.abs(gap), 1) : fmtInt(Math.abs(gap))} ${suffix}.`
-              : `Realisasi bulan ${r.bulanFull} sebesar ${unit === 'karton' ? fmtDec(r.realisasi, 1) : fmtInt(r.realisasi)} ${suffix}.`,
+                ? `Stok di distributor bertambah +${unit === 'karton' ? fmtDec(gap, 1) : fmtInt(gap)} ${suffix} (barang masuk lebih besar dari penjualan ke toko).`
+                : `Penjualan sangat lancar: barang terjual melebihi kiriman masuk sebesar ${unit === 'karton' ? fmtDec(Math.abs(gap), 1) : fmtInt(Math.abs(gap))} ${suffix}.`
+              : `Penjualan bulan ${r.bulanFull} sebesar ${unit === 'karton' ? fmtDec(r.realisasi, 1) : fmtInt(r.realisasi)} ${suffix}.`,
         };
       }),
     };
   }, [chartMode, comparisonData, metrics.selectedMonth, suffix, unit]);
 
   const coverageDonutData = [
-    { name: 'Aktif (OA)', value: metrics.outletAktif, color: '#0F766E' },
-    { name: 'Dormant', value: metrics.outletDormant, color: '#D97706' },
-    { name: 'Belum Order', value: metrics.outletGap, color: '#CBD5E1' },
+    { name: 'Aktif', value: metrics.outletAktif, color: '#0F766E' },
+    { name: 'Lama Tak Order', value: metrics.outletDormant, color: '#D97706' },
+    { name: 'Belum Pernah Beli', value: metrics.outletGap, color: '#CBD5E1' },
   ].filter((d) => d.value > 0);
 
   const stockChartData = metrics.stockByPdu.map((s) => ({
@@ -278,6 +315,237 @@ export default function OverviewView({
       ? (metrics.outletRepeat / metrics.outletTransaksi) * 100
       : 0;
 
+  // Detect sales, stock, and data-completeness anomalies per distributor (PDU)
+  const distributorAnomalies = useMemo(() => {
+    const map = new Map<
+      PduId,
+      {
+        pduId: PduId;
+        nama: string;
+        shortName: string;
+        regionLabel: string;
+        severity: 'kritis' | 'waspada';
+        reasons: string[];
+        missingSales: boolean;
+      }
+    >();
+
+    for (const p of PDU_PROFILES) {
+      const d = datasets[p.id];
+      const reasons: string[] = [];
+      let severity: 'kritis' | 'waspada' = 'waspada';
+
+      const stockRow = metrics.stockByPdu.find((s) => s.pduId === p.id);
+      const stockDelta =
+        unit === 'karton' ? stockRow?.deltaPctKarton ?? null : stockRow?.deltaPct ?? null;
+      const latestStockQty =
+        unit === 'karton' ? stockRow?.novKarton ?? 0 : stockRow?.novPcs ?? 0;
+
+      if (!d.hasSalesData) {
+        reasons.push('Laporan transaksi penjualan belum diupload (baru stok)');
+      }
+
+      if (d.stock.length > 0 && latestStockQty === 0) {
+        reasons.push('Stok akhir tercatat 0 (kosong)');
+        severity = 'kritis';
+      } else if (stockDelta !== null && stockDelta <= -20) {
+        reasons.push(`Stok turun tajam ${fmtPct(stockDelta, 1)} vs bulan lalu`);
+        if (stockDelta <= -35) severity = 'kritis';
+      }
+
+      // Check MoM sales drop inside active year
+      const mRows = d.monthly
+        .filter((m) =>
+          metrics.selectedYear === 'all' ? true : (m.tahun || 2026) === metrics.selectedYear
+        )
+        .filter((m) => m.realisasiPcs > 0)
+        .sort((a, b) => (a.tahun || 2026) * 100 + a.bulanNo - ((b.tahun || 2026) * 100 + b.bulanNo));
+
+      if (mRows.length >= 2) {
+        const last = mRows[mRows.length - 1];
+        const prev = mRows[mRows.length - 2];
+        const mom = ((last.realisasiPcs - prev.realisasiPcs) / prev.realisasiPcs) * 100;
+        if (mom <= -15) {
+          reasons.push(`Penjualan ${last.bulan.slice(0, 3)} turun ${fmtPct(Math.abs(mom), 1)} vs bulan sebelumnya`);
+          if (mom <= -30) severity = 'kritis';
+        }
+      }
+
+      if (reasons.length > 0) {
+        map.set(p.id, {
+          pduId: p.id,
+          nama: p.nama,
+          shortName: p.shortName,
+          regionLabel: p.regionLabel,
+          severity,
+          reasons,
+          missingSales: !d.hasSalesData,
+        });
+      }
+    }
+
+    return map;
+  }, [datasets, metrics.selectedYear, metrics.stockByPdu, unit]);
+
+  const distributorAnomalyList = useMemo(
+    () =>
+      Array.from(distributorAnomalies.values()).sort((a, b) =>
+        a.severity === b.severity ? 0 : a.severity === 'kritis' ? -1 : 1
+      ),
+    [distributorAnomalies]
+  );
+
+  // Detect regional (city) sales & coverage anomalies
+  const regionAnomalies = useMemo(() => {
+    const items: {
+      id: string;
+      kota: string;
+      provinsi: string;
+      metricLabel: string;
+      detail: string;
+      severity: 'kritis' | 'waspada';
+    }[] = [];
+
+    for (const c of metrics.cities) {
+      if (c.coveragePct !== null && c.coveragePct > 100) {
+        items.push({
+          id: `over-${c.kota}`,
+          kota: c.kota,
+          provinsi: c.provinsi,
+          metricLabel: `${fmtPct(c.coveragePct, 0)} cakupan`,
+          detail: `${fmtInt(c.totalOutlet)} dari ${fmtInt(c.outletResmi)} toko resmi — data toko resmi perlu diperbarui`,
+          severity: 'kritis',
+        });
+      }
+    }
+
+    // Extreme volume concentration (>=40% of regional sales in 1 city)
+    if (metrics.cities.length >= 3 && metrics.totalRealisasiPcs > 0) {
+      const topCity = [...metrics.cities].sort((a, b) => b.totalPcs - a.totalPcs)[0];
+      const share = (topCity.totalPcs / metrics.totalRealisasiPcs) * 100;
+      if (share >= 40) {
+        items.push({
+          id: `conc-${topCity.kota}`,
+          kota: topCity.kota,
+          provinsi: topCity.provinsi,
+          metricLabel: `${fmtPct(share, 1)} volume`,
+          detail: `Penjualan terlalu bertumpu di 1 kota — rawan turun jika order di kota ini melambat`,
+          severity: 'waspada',
+        });
+      }
+    }
+
+    // Critically low coverage (<25% with meaningful official outlet base)
+    const lowCities = metrics.cities
+      .filter((c) => c.coveragePct !== null && c.coveragePct < 25 && c.outletResmi >= 5)
+      .sort((a, b) => (a.coveragePct ?? 100) - (b.coveragePct ?? 100))
+      .slice(0, 6);
+    for (const c of lowCities) {
+      const gap = Math.max(0, c.outletResmi - c.totalOutlet);
+      items.push({
+        id: `low-${c.kota}`,
+        kota: c.kota,
+        provinsi: c.provinsi,
+        metricLabel: `${fmtPct(c.coveragePct, 1)} cakupan`,
+        detail: `Baru ${fmtInt(c.totalOutlet)}/${fmtInt(c.outletResmi)} outlet resmi (${fmtInt(gap)} belum order)`,
+        severity: c.coveragePct !== null && c.coveragePct < 10 ? 'kritis' : 'waspada',
+      });
+    }
+
+    return items.sort((a, b) =>
+      a.severity === b.severity ? 0 : a.severity === 'kritis' ? -1 : 1
+    );
+  }, [metrics.cities, metrics.totalRealisasiPcs]);
+
+  const totalAnomalyCount = distributorAnomalyList.length + regionAnomalies.length;
+
+  const visiblePduProfiles = useMemo(() => {
+    if (anomalyFilter === 'distributor' || anomalyFilter === 'anomalies') {
+      return PDU_PROFILES.filter((p) => distributorAnomalies.has(p.id));
+    }
+    return PDU_PROFILES;
+  }, [anomalyFilter, distributorAnomalies]);
+
+  // Live 3-box executive meeting conclusion
+  const meetingBrief = useMemo(() => {
+    const priorityReport = computeRegionalPriorityReport(datasets);
+    const monthCount = Math.max(1, metrics.monthly.length);
+    const topSku = [...metrics.productMix].sort((a, b) => b.realisasiPcs - a.realisasiPcs)[0];
+    const urgentStock = metrics.productMix
+      .filter((p) => p.realisasiPcs > 0 && p.stockLatestPcs > 0)
+      .map((p) => {
+        const avg = p.realisasiPcs / monthCount;
+        const isi = PRODUCT_MAP[p.kode]?.isiKarton || 288;
+        return { name: p.displayName, est: estimateStockoutInfo(p.stockLatestPcs, avg, isi) };
+      })
+      .sort((a, b) => a.est.daysCover - b.est.daysCover)[0];
+
+    const wins: string[] = [];
+    if (comparisonStats.peak) {
+      wins.push(
+        `Bulan tertinggi di ${comparisonStats.peak.bulanFull} (${
+          unit === 'karton'
+            ? `${fmtDec(comparisonStats.peak.realisasi, 1)} Ktn`
+            : `${fmtCompact(comparisonStats.peak.realisasi)} PCS`
+        }).`
+      );
+    }
+    if (topSku && topSku.realisasiPcs > 0) {
+      wins.push(`Produk terlaris: ${topSku.displayName}.`);
+    }
+    if (metrics.outletRepeat > 0) {
+      wins.push(`${fmtInt(metrics.outletRepeat)} toko rutin belanja ulang (${fmtPct(repeatPctOfTx, 0)}).`);
+    }
+
+    const fixes: string[] = [];
+    if (urgentStock && urgentStock.est.isCritical) {
+      fixes.push(
+        `Stok ${urgentStock.name} menipis — perkiraan habis ${urgentStock.est.estimatedDateLabel}.`
+      );
+    } else if (urgentStock && urgentStock.est.isWarning) {
+      fixes.push(`Pantau stok ${urgentStock.name} (habis sekitar ${urgentStock.est.estimatedDateLabel}).`);
+    }
+    if (metrics.outletDormant > 0) {
+      fixes.push(`${fmtInt(metrics.outletDormant)} toko sudah lama tidak order kembali.`);
+    }
+    if (priorityReport.needsDistributorCount > 0) {
+      fixes.push(`${priorityReport.needsDistributorCount} provinsi belum punya distributor resmi.`);
+    }
+
+    const actions: string[] = [];
+    if (urgentStock && urgentStock.est.suggestedAddKarton > 0) {
+      actions.push(`Kirim tambahan ${urgentStock.est.suggestedAddKarton} Ktn ${urgentStock.name}.`);
+    }
+    const topPriorityCity = priorityReport.cities[0];
+    if (topPriorityCity) {
+      actions.push(
+        `Fokus ke ${topPriorityCity.kota} (${fmtInt(topPriorityCity.outletGap)} toko belum beli).`
+      );
+    }
+    if (highDormant[0]) {
+      actions.push(`Hubungi ulang ${highDormant[0].namaOutlet} (${highDormant[0].kota}).`);
+    }
+    if (actions.length === 0) {
+      actions.push('Pertahankan stok produk utama dan cek perkembangan bulanan.');
+    }
+
+    return {
+      wins: wins.slice(0, 2),
+      fixes: fixes.slice(0, 2),
+      actions: actions.slice(0, 3),
+    };
+  }, [
+    datasets,
+    metrics.monthly.length,
+    metrics.productMix,
+    metrics.outletRepeat,
+    metrics.outletDormant,
+    comparisonStats.peak,
+    repeatPctOfTx,
+    highDormant,
+    unit,
+  ]);
+
   return (
     <div className="space-y-6">
       {/* FOCAL ANCHOR: Dark Executive Infographic Hero Strip with subtle live glow */}
@@ -293,34 +561,41 @@ export default function OverviewView({
 
         <div className="relative z-10">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-6 border-b border-white/10">
-            <div>
+            <div className={heroTextPulseClass}>
               <p className="text-xs font-medium text-emerald-200/80 tracking-wide">
                 {selectedPdu === 'all'
-                  ? 'Regional Pulse · 5 PDU PT Herbacore'
+                  ? 'Ringkasan 5 Distributor PT Herbacore'
                   : `${datasets[selectedPdu]?.periodLabel || ''} · ${PDU_PROFILES.find((p) => p.id === selectedPdu)?.regionLabel}`}
               </p>
               <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-bold tracking-tight">
                 {selectedPdu === 'all'
-                  ? 'Ringkasan Kinerja Regional'
+                  ? 'Ringkasan Penjualan & Distribusi'
                   : PDU_PROFILES.find((p) => p.id === selectedPdu)?.nama}
               </h1>
             </div>
-            <div className="flex flex-wrap items-center gap-6 text-xs text-emerald-100/75">
-              <span>
-                <strong className="text-white font-num text-sm">{metrics.pdusWithSales}/5</strong> Penjualan Terisi
-              </span>
-              <span aria-hidden="true" className="text-white/25">·</span>
-              <span>
-                <strong className="text-white font-num text-sm">{metrics.pdusWithStock}/5</strong> Stok Terisi
-              </span>
-              <span aria-hidden="true" className="text-white/25">·</span>
+            <div className={`flex flex-wrap items-center gap-6 text-xs text-emerald-100/75 ${heroTextPulseClass}`}>
+              {!presentationMode && (
+                <>
+                  <span>
+                    <strong className="text-white font-num text-sm">{metrics.pdusWithSales}/5</strong> Penjualan Terisi
+                  </span>
+                  <span aria-hidden="true" className="text-white/25">·</span>
+                  <span>
+                    <strong className="text-white font-num text-sm">{metrics.pdusWithStock}/5</strong> Stok Terisi
+                  </span>
+                  <span aria-hidden="true" className="text-white/25">·</span>
+                </>
+              )}
               <span>{metrics.periodLabel}</span>
             </div>
           </div>
 
           {/* 4 Bold Animated KPI Numerals inside Hero */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8 pt-6">
-            <div className="hero-stat-3d">
+            <div
+              className={`hero-stat-3d ${heroPulseClass}`}
+              style={{ ['--metric-delay' as string]: '0ms' }}
+            >
               <p className="text-xs text-emerald-100/70">Realisasi Penjualan</p>
               <p className="stat-val-3d mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 {metrics.totalRealisasiPcs > 0 ? (
@@ -342,7 +617,10 @@ export default function OverviewView({
               </p>
             </div>
 
-            <div className="hero-stat-3d">
+            <div
+              className={`hero-stat-3d ${heroPulseClass}`}
+              style={{ ['--metric-delay' as string]: '45ms' }}
+            >
               <p className="text-xs text-emerald-100/70">Selling-In (Netto)</p>
               <p className="stat-val-3d mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 {metrics.totalSellingInNetto > 0 ? (
@@ -361,7 +639,10 @@ export default function OverviewView({
               </p>
             </div>
 
-            <div className="hero-stat-3d">
+            <div
+              className={`hero-stat-3d ${heroPulseClass}`}
+              style={{ ['--metric-delay' as string]: '90ms' }}
+            >
               <p className="text-xs text-emerald-100/70">Cakupan Outlet</p>
               <p className="stat-val-3d mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 {metrics.coveragePct !== null ? (
@@ -382,7 +663,10 @@ export default function OverviewView({
               </p>
             </div>
 
-            <div className="hero-stat-3d">
+            <div
+              className={`hero-stat-3d ${heroPulseClass}`}
+              style={{ ['--metric-delay' as string]: '135ms' }}
+            >
               <p className="text-xs text-emerald-100/70">Sisa Stok Akhir</p>
               <p className="stat-val-3d mt-2 font-num text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 <AnimatedNumber
@@ -418,91 +702,414 @@ export default function OverviewView({
         </div>
       </section>
 
-      {/* 5-PDU Quick Infographic Strip */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        {PDU_PROFILES.map((p, idx) => {
-          const d = datasets[p.id];
-          const isSelected = selectedPdu === p.id;
-          const pduStockFiltered = d.stock.filter((s) =>
-            metrics.selectedYear === 'all' ? true : (s.tahun || 2026) === metrics.selectedYear
-          );
-          const stockYms = Array.from(
-            new Set(pduStockFiltered.map((s) => (s.tahun || 2026) * 100 + s.bulanNo))
-          ).sort((a, b) => a - b);
-          const targetYm =
-            metrics.selectedMonth !== 'all'
-              ? stockYms.filter((ym) => ym % 100 === metrics.selectedMonth).pop() ?? null
-              : stockYms[stockYms.length - 1] ?? null;
-          const latestStockRows =
-            targetYm !== null
-              ? pduStockFiltered.filter((s) => (s.tahun || 2026) * 100 + s.bulanNo === targetYm)
-              : [];
-          const novPcs = latestStockRows.reduce((a, b) => a + b.qtyPcs, 0);
-          const novKtn = latestStockRows.reduce((a, b) => a + b.karton, 0);
+      {/* Kesimpulan Rapat (3 Kotak Singkat) */}
+      <section className="report-reveal grid grid-cols-1 md:grid-cols-3 gap-3.5" aria-label="Kesimpulan rapat">
+        <div className="rounded-xl bg-surface border border-accent-border p-4 space-y-2">
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-accent-text">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>Yang Sudah Bagus</span>
+          </div>
+          <ul className="space-y-1 text-xs text-ink-soft leading-relaxed">
+            {meetingBrief.wins.map((item, i) => (
+              <li key={i}>• {item}</li>
+            ))}
+          </ul>
+        </div>
+        <div className="rounded-xl bg-surface border border-[#F59E0B]/45 p-4 space-y-2">
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#B45309] dark:text-amber-300">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>Yang Perlu Diperbaiki</span>
+          </div>
+          <ul className="space-y-1 text-xs text-ink-soft leading-relaxed">
+            {meetingBrief.fixes.length > 0 ? (
+              meetingBrief.fixes.map((item, i) => <li key={i}>• {item}</li>)
+            ) : (
+              <li>• Semua indikator utama terpantau aman.</li>
+            )}
+          </ul>
+        </div>
+        <div className="rounded-xl bg-surface border border-hairline p-4 space-y-2">
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
+            <ListChecks className="w-4 h-4 text-accent-text shrink-0" />
+            <span>3 Langkah Minggu Depan</span>
+          </div>
+          <ul className="space-y-1 text-xs text-ink-soft leading-relaxed">
+            {meetingBrief.actions.map((item, i) => (
+              <li key={i}>
+                <strong className="text-ink font-num mr-1">{i + 1}.</strong>
+                {item}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
 
-          const pduMonthlyFiltered = d.monthly.filter(
-            (m) =>
-              (metrics.selectedYear === 'all' ? true : (m.tahun || 2026) === metrics.selectedYear) &&
-              (metrics.selectedMonth === 'all' ? true : m.bulanNo === metrics.selectedMonth)
-          );
-          const salesPcs = pduMonthlyFiltered.reduce((a, b) => a + b.realisasiPcs, 0);
-          const salesKtn = pduMonthlyFiltered.reduce((a, b) => a + b.realisasiKarton, 0);
-          return (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => onSelectPdu(isSelected ? 'all' : p.id)}
-              style={{ ['--reveal-delay' as string]: `${idx * 65}ms` }}
-              className={`report-reveal report-card-3d text-left rounded-xl p-4 cursor-pointer border ${
-                isSelected
-                  ? 'bg-surface border-accent-text ring-1 ring-accent-text'
-                  : 'bg-surface border-hairline hover:border-accent-border'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-ink truncate">{p.shortName}</span>
-                <span
-                  aria-hidden="true"
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: p.color }}
-                />
-              </div>
-              <p className="mt-0.5 text-[11px] text-ink-muted truncate">{p.regionLabel}</p>
+      {/* Quick Anomaly Filter Bar */}
+      <section aria-label="Filter cepat hal yang perlu dicek" className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-soft mr-1">
+            <Filter className="w-3.5 h-3.5 text-accent-text" />
+            Filter Cepat:
+          </span>
+          {(
+            [
+              { id: 'all' as AnomalyFilter, label: 'Semua', count: null },
+              {
+                id: 'anomalies' as AnomalyFilter,
+                label: 'Perlu Dicek',
+                count: totalAnomalyCount,
+              },
+              {
+                id: 'distributor' as AnomalyFilter,
+                label: 'Distributor Bermasalah',
+                count: distributorAnomalyList.length,
+              },
+              {
+                id: 'wilayah' as AnomalyFilter,
+                label: 'Wilayah Perlu Cek',
+                count: regionAnomalies.length,
+              },
+            ]
+          )
+            .filter((btn) => btn.id === 'all' || (btn.count !== null && btn.count > 0))
+            .map((btn) => {
+            const active = anomalyFilter === btn.id;
+            const hasAlert = btn.count !== null && btn.count > 0;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setAnomalyFilter(active && btn.id !== 'all' ? 'all' : btn.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? btn.id === 'all'
+                      ? 'bg-hero text-white border-hero'
+                      : 'bg-[#B45309] text-white border-[#B45309] dark:bg-[#D97706] dark:border-[#D97706]'
+                    : 'bg-surface border-hairline text-ink-soft hover:text-ink hover:border-accent-text'
+                }`}
+              >
+                {hasAlert && !active && (
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-[#D97706] shrink-0"
+                  />
+                )}
+                <span>{btn.label}</span>
+                {btn.count !== null && (
+                  <span
+                    className={`font-num text-[11px] font-bold ${
+                      active
+                        ? 'text-white/90'
+                        : hasAlert
+                        ? 'text-[#B45309] dark:text-[#FBBF24]'
+                        : 'text-ink-muted'
+                    }`}
+                  >
+                    ({btn.count})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-              <div className="mt-4 pt-3 border-t border-divider grid grid-cols-2 gap-2">
-                <div>
-                  <p className="text-[10px] text-ink-muted">Realisasi ({suffix})</p>
-                  <p className="stat-val-3d font-num text-sm font-bold text-ink">
-                    {d.hasSalesData ? (
+        {anomalyFilter !== 'all' && (
+          <button
+            type="button"
+            onClick={() => setAnomalyFilter('all')}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-accent-text hover:underline cursor-pointer whitespace-nowrap"
+          >
+            <X className="w-3.5 h-3.5" />
+            Tampilkan semua
+          </button>
+        )}
+      </section>
+
+      {/* 5-PDU Quick Infographic Strip (filtered when Distributor/Semua Anomali is active) */}
+      {visiblePduProfiles.length === 0 ? (
+        <section className="rounded-xl bg-surface border border-hairline px-5 py-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="text-ink-soft">
+            Tidak ada masalah distributor yang ditemukan pada periode ini.
+          </span>
+          <button
+            type="button"
+            onClick={() => setAnomalyFilter('all')}
+            className="font-semibold text-accent-text hover:underline cursor-pointer"
+          >
+            Lihat semua 5 PDU
+          </button>
+        </section>
+      ) : (
+        <section
+          className={`grid gap-3 ${
+            visiblePduProfiles.length === 1
+              ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+              : visiblePduProfiles.length === 2
+              ? 'grid-cols-1 sm:grid-cols-2'
+              : visiblePduProfiles.length <= 4
+              ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+              : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+          }`}
+        >
+          {visiblePduProfiles.map((p, idx) => {
+            const d = datasets[p.id];
+            const isSelected = selectedPdu === p.id;
+            const anom = distributorAnomalies.get(p.id);
+            const pduStockFiltered = d.stock.filter((s) =>
+              metrics.selectedYear === 'all' ? true : (s.tahun || 2026) === metrics.selectedYear
+            );
+            const stockYms = Array.from(
+              new Set(pduStockFiltered.map((s) => (s.tahun || 2026) * 100 + s.bulanNo))
+            ).sort((a, b) => a - b);
+            const targetYm =
+              metrics.selectedMonth !== 'all'
+                ? stockYms.filter((ym) => ym % 100 === metrics.selectedMonth).pop() ?? null
+                : stockYms[stockYms.length - 1] ?? null;
+            const latestStockRows =
+              targetYm !== null
+                ? pduStockFiltered.filter((s) => (s.tahun || 2026) * 100 + s.bulanNo === targetYm)
+                : [];
+            const novPcs = latestStockRows.reduce((a, b) => a + b.qtyPcs, 0);
+            const novKtn = latestStockRows.reduce((a, b) => a + b.karton, 0);
+
+            const pduMonthlyFiltered = d.monthly.filter(
+              (m) =>
+                (metrics.selectedYear === 'all' ? true : (m.tahun || 2026) === metrics.selectedYear) &&
+                (metrics.selectedMonth === 'all' ? true : m.bulanNo === metrics.selectedMonth)
+            );
+            const salesPcs = pduMonthlyFiltered.reduce((a, b) => a + b.realisasiPcs, 0);
+            const salesKtn = pduMonthlyFiltered.reduce((a, b) => a + b.realisasiKarton, 0);
+            const highlightAnom = anomalyFilter !== 'all' && anomalyFilter !== 'wilayah' && anom;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onSelectPdu(isSelected ? 'all' : p.id)}
+                style={{
+                  ['--reveal-delay' as string]: `${idx * 65}ms`,
+                  ['--metric-delay' as string]: `${idx * 38}ms`,
+                }}
+                className={`${pduCardPulseClass || 'report-reveal'} report-card-3d text-left rounded-xl p-4 cursor-pointer border ${
+                  isSelected
+                    ? 'bg-surface border-accent-text ring-1 ring-accent-text'
+                    : highlightAnom
+                    ? anom.severity === 'kritis'
+                      ? 'bg-surface border-[#DC2626]/70 ring-1 ring-[#DC2626]/20'
+                      : 'bg-surface border-[#D97706]/70 ring-1 ring-[#D97706]/20'
+                    : 'bg-surface border-hairline hover:border-accent-border'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-ink truncate">{p.shortName}</span>
+                  <span
+                    aria-hidden="true"
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: p.color }}
+                  />
+                </div>
+                <p className="mt-0.5 text-[11px] text-ink-muted truncate">{p.regionLabel}</p>
+
+                <div className="mt-4 pt-3 border-t border-divider grid grid-cols-2 gap-2">
+                  <div>
+                    <p className="text-[10px] text-ink-muted">Realisasi ({suffix})</p>
+                    <p className="stat-val-3d font-num text-sm font-bold text-ink">
+                      {d.hasSalesData ? (
+                        <AnimatedNumber
+                          value={unit === 'karton' ? salesKtn : salesPcs}
+                          formatter={(v) => (unit === 'karton' ? fmtDec(v, 1) : fmtCompact(v))}
+                        />
+                      ) : (
+                        '—'
+                      )}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] text-ink-muted">Stok Akhir ({suffix})</p>
+                    <p className="stat-val-3d font-num text-sm font-bold text-accent-text">
                       <AnimatedNumber
-                        value={unit === 'karton' ? salesKtn : salesPcs}
+                        value={unit === 'karton' ? novKtn : novPcs}
                         formatter={(v) => (unit === 'karton' ? fmtDec(v, 1) : fmtCompact(v))}
                       />
-                    ) : (
-                      '—'
-                    )}
-                  </p>
+                    </p>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-[10px] text-ink-muted">Stok Akhir ({suffix})</p>
-                  <p className="stat-val-3d font-num text-sm font-bold text-accent-text">
-                    <AnimatedNumber
-                      value={unit === 'karton' ? novKtn : novPcs}
-                      formatter={(v) => (unit === 'karton' ? fmtDec(v, 1) : fmtCompact(v))}
-                    />
-                  </p>
-                </div>
-              </div>
 
-              {!d.hasSalesData && (
-                <div className="mt-2.5 text-[11px] font-medium text-[#D97706]">
-                  Perlu upload Excel →
+                {highlightAnom ? (
+                  <p
+                    className={`mt-2.5 text-[11px] font-semibold leading-snug ${
+                      anom.severity === 'kritis'
+                        ? 'text-[#B91C1C] dark:text-[#F87171]'
+                        : 'text-[#B45309] dark:text-[#FBBF24]'
+                    }`}
+                  >
+                    {anom.reasons[0]}
+                  </p>
+                ) : !d.hasSalesData && !presentationMode ? (
+                  <div className="mt-2.5 text-[11px] font-medium text-[#D97706]">
+                    Perlu upload Excel →
+                  </div>
+                ) : null}
+              </button>
+            );
+          })}
+        </section>
+      )}
+
+      {/* Filtered Anomaly Spotlight Panel (shown when any quick anomaly filter is active) */}
+      {anomalyFilter !== 'all' && (
+        <section
+          aria-label="Daftar wilayah dan distributor anomali"
+          className={`${anomalyPanelPulseClass || 'report-reveal'} bg-surface rounded-2xl border border-[#D97706]/45 p-5 sm:p-6 space-y-4`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-divider">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0" />
+              <h2 className="font-display text-base sm:text-lg font-bold text-ink">
+                {anomalyFilter === 'distributor'
+                  ? 'Distributor yang Perlu Dicek'
+                  : anomalyFilter === 'wilayah'
+                  ? 'Wilayah yang Perlu Dicek'
+                  : 'Semua Wilayah & Distributor yang Perlu Dicek'}
+              </h2>
+            </div>
+            <span className="text-xs font-num font-semibold text-[#B45309] dark:text-[#FBBF24]">
+              {anomalyFilter === 'distributor'
+                ? `${distributorAnomalyList.length} distributor`
+                : anomalyFilter === 'wilayah'
+                ? `${regionAnomalies.length} wilayah`
+                : `${totalAnomalyCount} temuan`}
+            </span>
+          </div>
+
+          <div
+            className={`grid gap-4 ${
+              anomalyFilter === 'anomalies' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'
+            }`}
+          >
+            {/* Distributor Anomalies Column */}
+            {(anomalyFilter === 'anomalies' || anomalyFilter === 'distributor') && (
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink-soft">
+                  <Building2 className="w-3.5 h-3.5 text-accent-text" />
+                  Distributor ({distributorAnomalyList.length})
                 </div>
-              )}
-            </button>
-          );
-        })}
-      </section>
+                {distributorAnomalyList.length === 0 ? (
+                  <p className="text-xs text-ink-muted py-2">
+                    Semua 5 distributor terpantau stabil pada filter ini.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {distributorAnomalyList.map((item) => (
+                      <div
+                        key={item.pduId}
+                        className={`rounded-xl bg-surface-soft/75 border-l-4 px-4 py-3 flex flex-wrap items-start justify-between gap-3 ${
+                          item.severity === 'kritis'
+                            ? 'border-l-[#DC2626]'
+                            : 'border-l-[#D97706]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-ink">{item.nama}</span>
+                            <span
+                              className={`text-[10.5px] font-semibold ${
+                                item.severity === 'kritis'
+                                  ? 'text-[#B91C1C] dark:text-[#F87171]'
+                                  : 'text-[#B45309] dark:text-[#FBBF24]'
+                              }`}
+                            >
+                              {item.severity === 'kritis' ? 'Kritis' : 'Waspada'}
+                            </span>
+                          </div>
+                          <ul className="space-y-0.5 text-xs text-ink-soft">
+                            {item.reasons.map((r, i) => (
+                              <li key={i}>• {r}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {item.missingSales ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenUpload(item.pduId)}
+                              className="px-2.5 py-1 rounded-lg bg-accent text-on-accent text-[11px] font-semibold hover:opacity-90 cursor-pointer whitespace-nowrap"
+                            >
+                              Upload Excel
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onSelectPdu(item.pduId)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface border border-hairline text-[11px] font-semibold text-accent-text hover:border-accent-text cursor-pointer whitespace-nowrap"
+                            >
+                              Fokus PDU <ArrowRight className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Region Anomalies Column */}
+            {(anomalyFilter === 'anomalies' || anomalyFilter === 'wilayah') && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink-soft">
+                    <MapPin className="w-3.5 h-3.5 text-accent-text" />
+                    Wilayah / Kota ({regionAnomalies.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('wilayah')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent-text hover:underline cursor-pointer"
+                  >
+                    Buka Peta Wilayah <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+                {regionAnomalies.length === 0 ? (
+                  <p className="text-xs text-ink-muted py-2">
+                    Belum ada catatan masalah wilayah pada data yang aktif.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {regionAnomalies.map((city) => (
+                      <div
+                        key={city.id}
+                        className={`rounded-xl bg-surface-soft/75 border-l-4 px-4 py-3 flex flex-wrap items-center justify-between gap-2 ${
+                          city.severity === 'kritis'
+                            ? 'border-l-[#DC2626]'
+                            : 'border-l-[#D97706]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <span className="text-sm font-bold text-ink">{city.kota}</span>
+                            <span className="text-[11px] text-ink-muted">{city.provinsi}</span>
+                          </div>
+                          <p className="text-xs text-ink-soft mt-0.5">{city.detail}</p>
+                        </div>
+                        <span
+                          className={`font-num text-xs font-bold whitespace-nowrap shrink-0 ${
+                            city.severity === 'kritis'
+                              ? 'text-[#B91C1C] dark:text-[#F87171]'
+                              : 'text-[#B45309] dark:text-[#FBBF24]'
+                          }`}
+                        >
+                          {city.metricLabel}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Compact Monthly Distributor Target vs Achievement */}
       <TargetAchievementPanel
@@ -535,9 +1142,9 @@ export default function OverviewView({
             <div className="flex items-center gap-1 p-1 bg-canvas rounded-xl">
               {(
                 [
-                  { id: 'volume', label: 'Volume & MoM' },
+                  { id: 'volume', label: 'Volume & Naik/Turun' },
                   { id: 'kategori', label: 'Kategori Produk' },
-                  { id: 'outlet', label: 'Outlet' },
+                  { id: 'outlet', label: 'Toko' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -588,9 +1195,12 @@ export default function OverviewView({
         {/* 4 Inline Comparison Stats */}
         {comparisonData.length > 0 && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5 pb-5 border-b border-divider">
-            <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3">
+            <div
+              className={`report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3 ${metricCardPulseClass}`}
+              style={{ ['--metric-delay' as string]: '0ms' }}
+            >
               <p className="text-[11px] text-ink-muted">Rata-rata / Bulan</p>
-              <p className="font-num text-lg font-bold text-ink mt-0.5">
+              <p className="stat-val-3d font-num text-lg font-bold text-ink mt-0.5">
                 <AnimatedNumber
                   value={comparisonStats.avg}
                   formatter={(v) => (unit === 'karton' ? fmtDec(v, 1) : fmtCompact(v))}
@@ -599,9 +1209,12 @@ export default function OverviewView({
               </p>
             </div>
 
-            <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3">
+            <div
+              className={`report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3 ${metricCardPulseClass}`}
+              style={{ ['--metric-delay' as string]: '40ms' }}
+            >
               <p className="text-[11px] text-accent-text font-medium">Bulan Tertinggi</p>
-              <p className="font-num text-lg font-bold text-accent-text mt-0.5">
+              <p className="stat-val-3d font-num text-lg font-bold text-accent-text mt-0.5">
                 {comparisonStats.peak ? comparisonStats.peak.bulan : '—'}
                 {comparisonStats.peak && (
                   <span className="ml-1.5 text-xs font-semibold text-ink-soft">
@@ -614,9 +1227,12 @@ export default function OverviewView({
               </p>
             </div>
 
-            <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3">
+            <div
+              className={`report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3 ${metricCardPulseClass}`}
+              style={{ ['--metric-delay' as string]: '80ms' }}
+            >
               <p className="text-[11px] text-[#D97706] font-medium">Bulan Terendah</p>
-              <p className="font-num text-lg font-bold text-[#D97706] mt-0.5">
+              <p className="stat-val-3d font-num text-lg font-bold text-[#D97706] mt-0.5">
                 {comparisonStats.low ? comparisonStats.low.bulan : '—'}
                 {comparisonStats.low && (
                   <span className="ml-1.5 text-xs font-semibold text-ink-soft">
@@ -629,9 +1245,12 @@ export default function OverviewView({
               </p>
             </div>
 
-            <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3">
-              <p className="text-[11px] text-ink-muted">Tren MoM Terakhir</p>
-              <p className="font-num text-lg font-bold mt-0.5 flex items-center gap-1">
+            <div
+              className={`report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border px-4 py-3 ${metricCardPulseClass}`}
+              style={{ ['--metric-delay' as string]: '120ms' }}
+            >
+              <p className="text-[11px] text-ink-muted">Perubahan Bulan Terakhir</p>
+              <p className="stat-val-3d flex! font-num text-lg font-bold mt-0.5 items-center gap-1">
                 {comparisonStats.latestMom !== null ? (
                   <>
                     {comparisonStats.latestMom >= 0 ? (
@@ -716,7 +1335,7 @@ export default function OverviewView({
                   <Tooltip
                     formatter={(value: unknown, name: unknown) => {
                       if (name === 'momPct') {
-                        return [value !== null && value !== undefined ? `${Number(value) >= 0 ? '+' : ''}${fmtDec(Number(value), 1)}%` : '—', 'Pertumbuhan MoM'];
+                        return [value !== null && value !== undefined ? `${Number(value) >= 0 ? '+' : ''}${fmtDec(Number(value), 1)}%` : '—', 'Naik/Turun vs Bln Lalu'];
                       }
                       const label = name === 'realisasi' ? 'Realisasi PDU' : 'Selling-In';
                       return [
@@ -882,7 +1501,7 @@ export default function OverviewView({
                   <span className="w-2.5 h-2.5 rounded-sm bg-[#CBD5E1]" /> Selling-In
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3 h-0.5 bg-[#D97706]" /> Pertumbuhan MoM (%)
+                  <span className="w-3 h-0.5 bg-[#D97706]" /> Naik/Turun vs Bln Lalu (%)
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-3 border-t border-dashed border-accent-text" /> Rata-rata Bulanan
@@ -907,8 +1526,46 @@ export default function OverviewView({
         )}
       </section>
 
-      {/* Main 3D Showcase Row: 3D Extruded Coverage Donut + Interactive Three.js 3D Stock */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+      {/* Collapsible Secondary Deep-Dive Charts */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setShowMoreCharts((prev) => !prev)}
+            aria-expanded={showMoreCharts}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-surface border border-hairline text-xs sm:text-sm font-semibold text-ink hover:border-accent-text hover:text-accent-text transition-colors cursor-pointer"
+          >
+            {showMoreCharts ? (
+              <ChevronUp className="w-4 h-4 text-accent-text" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-accent-text" />
+            )}
+            <span>
+              {showMoreCharts ? 'Sembunyikan Grafik Tambahan' : 'Lihat Grafik Tambahan (Tahunan, Toko & Stok)'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('prioritas')}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-accent-text hover:underline cursor-pointer whitespace-nowrap"
+          >
+            Buka Wilayah Prioritas <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {showMoreCharts && (
+          <div className="space-y-6">
+            {/* Interactive Cross-Year Monthly Sales Comparison Line Chart */}
+            <MultiYearTrendChart
+              datasets={datasets}
+              selectedPdu={selectedPdu}
+              selectedMonth={metrics.selectedMonth}
+              unit={unit}
+              onOpenUpload={onOpenUpload}
+            />
+
+            {/* Main 3D Showcase Row: 3D Extruded Coverage Donut + Interactive Three.js 3D Stock */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* 3D Extruded Coverage Donut */}
         <div
           className="report-reveal lg:col-span-4 bg-surface rounded-2xl border border-hairline p-6 flex flex-col justify-between"
@@ -916,10 +1573,10 @@ export default function OverviewView({
         >
           <div>
             <h2 className="font-display text-lg font-bold text-ink">
-              Status Cakupan Outlet
+              Status Keaktifan Toko
             </h2>
             <p className="text-xs text-ink-muted mt-0.5">
-              Proporsi outlet aktif, dormant, dan belum pernah order dari master resmi
+              Perbandingan toko aktif, lama tak order, dan belum pernah beli dari daftar resmi
             </p>
           </div>
 
@@ -933,35 +1590,35 @@ export default function OverviewView({
                       ? fmtPct(metrics.coveragePct, 1)
                       : fmtInt(metrics.outletTransaksi)
                   }
-                  centerLabel="Tercover"
+                  centerLabel="Terjangkau"
                   depth={22}
                   height={220}
-                  unitLabel="outlet"
+                  unitLabel="toko"
                 />
               </div>
 
               <div className="grid grid-cols-3 gap-2 pt-4 border-t border-divider">
                 <div>
-                  <p className="text-[11px] text-accent-text font-medium">Aktif (OA)</p>
+                  <p className="text-[11px] text-accent-text font-medium">Aktif</p>
                   <p className="font-num text-lg font-bold text-ink">
                     <AnimatedNumber value={metrics.outletAktif} />
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#D97706] font-medium">Dormant</p>
+                  <p className="text-[11px] text-[#D97706] font-medium">Lama Tak Order</p>
                   <p className="font-num text-lg font-bold text-ink">
                     <AnimatedNumber value={metrics.outletDormant} />
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-ink-muted font-medium">Gap Resmi</p>
+                  <p className="text-[11px] text-ink-muted font-medium">Belum Beli</p>
                   <p className="font-num text-lg font-bold text-ink">
                     <AnimatedNumber value={metrics.outletGap} />
                   </p>
                 </div>
               </div>
               <div className="mt-3 pt-3 border-t border-divider flex items-center justify-between text-xs">
-                <span className="text-ink-soft">Rasio Repeat Order (≥2x)</span>
+                <span className="text-ink-soft">Pelanggan Beli Lagi (≥2x)</span>
                 <span className="font-num font-bold text-ink">
                   <AnimatedNumber value={metrics.outletRepeat} /> (
                   <AnimatedNumber value={repeatPctOfTx} formatter={(v) => fmtPct(v, 1)} />)
@@ -1069,6 +1726,9 @@ export default function OverviewView({
             </div>
           )}
         </div>
+            </section>
+          </div>
+        )}
       </section>
 
       {/* Full-width Visual Priority Radar — No Tables, Animated Action Bars */}
@@ -1079,7 +1739,7 @@ export default function OverviewView({
         <div className="flex items-center justify-between gap-2 mb-4">
           <div>
             <h2 className="font-display text-lg font-bold text-ink">
-              Radar Prioritas Tindak Lanjut
+              Daftar Prioritas Tindak Lanjut
             </h2>
           </div>
           <button
@@ -1095,7 +1755,7 @@ export default function OverviewView({
           {/* Low coverage cities */}
           <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#DC2626]">Cakupan Terendah</span>
+              <span className="text-xs font-bold text-[#DC2626]">Jangkauan Terendah</span>
               <span className="text-[11px] text-ink-muted">&lt;25%</span>
             </div>
             {lowCoverageCities.length > 0 ? (
@@ -1128,7 +1788,7 @@ export default function OverviewView({
           {/* High priority dormant outlets */}
           <div className="report-card-3d rounded-xl bg-surface-soft border border-transparent hover:border-accent-border p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#D97706]">Dormant Prioritas</span>
+              <span className="text-xs font-bold text-[#D97706]">Toko Lama Tak Order</span>
               <button
                 type="button"
                 onClick={() => onNavigate('outlet')}
@@ -1154,20 +1814,20 @@ export default function OverviewView({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-ink-muted">Upload transaksi untuk daftar dormant.</p>
+              <p className="text-xs text-ink-muted">Upload data penjualan untuk daftar toko lama tak order.</p>
             )}
           </div>
         </div>
 
-        {anomalyCities.length > 0 && (
+        {anomalyCities.length > 0 && !presentationMode && (
           <div className="mt-4 pt-3 border-t border-divider flex items-center gap-2 text-xs text-ink-soft">
             <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0" />
             <span>
-              Anomali cakupan &gt;100% terdeteksi di{' '}
+              Jangkauan &gt;100% ditemukan di{' '}
               <strong className="text-ink">
                 {anomalyCities.map((c) => `${c.kota} (${fmtPct(c.coveragePct, 0)})`).join(', ')}
               </strong>{' '}
-              — perlu sinkronisasi Master Outlet Resmi.
+              — daftar toko resmi perlu diperbarui.
             </span>
           </div>
         )}

@@ -13,6 +13,7 @@ import {
   Paperclip,
   Image as ImageIcon,
   FileSpreadsheet,
+  Sparkles,
 } from 'lucide-react';
 import { DisplayUnit, NavTab, PduDataset, PduId } from '../types/data';
 import { CombinedViewMetrics } from '../lib/analytics';
@@ -47,6 +48,7 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
   error?: boolean;
+  source?: 'cloud' | 'local' | 'briefing';
   attachments?: {
     id: string;
     name: string;
@@ -69,15 +71,15 @@ const INTELLIGENCE_LEVELS: { id: IntelligenceLevel; label: string; hint: string 
   { id: 'cepat', label: 'Cepat', hint: 'Ringkasan 1–2 poin inti & angka utama' },
   { id: 'seimbang', label: 'Seimbang', hint: 'Angka utama + perbandingan & prioritas teratas' },
   { id: 'pro', label: 'Pro', hint: 'Detail lengkap + cek anomali & saran aksi' },
-  { id: 'ultra', label: 'Ultra', hint: 'Analisis penuh + prediksi stok 30–90 hari & realokasi' },
+  { id: 'ultra', label: 'Ultra', hint: 'Analisis penuh & prediksi mendalam sesuai topik' },
 ];
 
 const QUICK_PROMPTS = [
-  'Prediksi stok 30–90 hari & ROP',
+  'Perkiraan stok cukup berapa hari lagi?',
   'Simulasi stok jika penjualan naik 25%',
-  'Peluang realokasi stok antar PDU',
+  'Saran pindah stok antar distributor',
   'Kota mana wajib segera digarap?',
-  'Outlet dormant mana harus dihubungi dulu?',
+  'Dimana cek file Excel lama vs terbaru?',
 ];
 
 function clampPos(x: number, y: number): { x: number; y: number } {
@@ -205,57 +207,202 @@ async function parseFileAttachment(file: File): Promise<AttachmentItem> {
 }
 
 /**
- * Safe minimal Markdown renderer using pure React elements (no raw HTML injection).
+ * Safe rich Markdown renderer using pure React elements (no raw HTML injection).
+ * Handles bold, italic, inline code, headings, dividers, nested bullets, numbered lists, and simple tables.
  */
-function renderInlineBold(text: string): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+function renderInlineFormatted(rawText: string): React.ReactNode[] {
+  // Clean accidental unmatched trailing asterisk while preserving paired markdown
+  const text = rawText.replace(/(^|\s)\*(\S[^*\n]*?)\*(?!\*)/g, '$1*$2*');
+  const tokenRegex = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*)/g;
+  const parts = text.split(tokenRegex);
+
   return parts.map((part, idx) => {
+    if (!part) return null;
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={idx} className="font-semibold text-ink">
-          {part.slice(2, -2)}
+          {renderInlineFormatted(part.slice(2, -2))}
         </strong>
       );
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="px-1.5 py-0.5 mx-[1px] rounded bg-surface-soft border border-hairline font-mono text-[11.5px] text-accent-text break-words"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={idx} className="italic text-ink-soft">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    // Strip stray lone trailing asterisk after punctuation (e.g., "distributor.*")
+    const cleaned = part.replace(/([.!?])\*(?=\s|$)/g, '$1');
+    return <React.Fragment key={idx}>{cleaned}</React.Fragment>;
   });
 }
 
+function isTableSeparator(line: string): boolean {
+  return /^\|?[\s:-]+\|[\s|:-]+\|?$/.test(line.trim());
+}
+
+function splitTableCells(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim());
+}
+
 function SafeMessageText({ text }: { text: string }) {
-  const lines = text.split('\n');
+  const rawLines = text.split('\n');
+  const blocks: React.ReactNode[] = [];
+  let i = 0;
+
+  while (i < rawLines.length) {
+    const rawLine = rawLines[i];
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      blocks.push(<div key={`sp-${i}`} className="h-1.5" />);
+      i += 1;
+      continue;
+    }
+
+    // Horizontal divider
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      blocks.push(<hr key={`hr-${i}`} className="my-2 border-hairline" />);
+      i += 1;
+      continue;
+    }
+
+    // Simple markdown table block
+    if (
+      trimmed.includes('|') &&
+      i + 1 < rawLines.length &&
+      isTableSeparator(rawLines[i + 1])
+    ) {
+      const headers = splitTableCells(trimmed);
+      const rows: string[][] = [];
+      let j = i + 2;
+      while (j < rawLines.length && rawLines[j].trim().includes('|')) {
+        rows.push(splitTableCells(rawLines[j]));
+        j += 1;
+      }
+      blocks.push(
+        <div
+          key={`tbl-${i}`}
+          className="my-1.5 overflow-x-auto rounded-lg border border-hairline bg-surface-soft/60"
+        >
+          <table className="w-full text-left border-collapse text-[11.5px]">
+            <thead>
+              <tr className="border-b border-hairline bg-surface-soft">
+                {headers.map((h, hi) => (
+                  <th key={hi} className="px-2.5 py-1.5 font-semibold text-ink whitespace-nowrap">
+                    {renderInlineFormatted(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-divider">
+              {rows.map((r, ri) => (
+                <tr key={ri}>
+                  {r.map((cell, ci) => (
+                    <td key={ci} className="px-2.5 py-1.5 text-ink-soft">
+                      {renderInlineFormatted(cell)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      i = j;
+      continue;
+    }
+
+    // Section heading (## or ###)
+    if (/^#{2,4}\s+/.test(trimmed)) {
+      const isFirstBlock = blocks.length === 0;
+      blocks.push(
+        <div
+          key={`h-${i}`}
+          className={`flex items-center gap-2 ${isFirstBlock ? 'pt-0.5' : 'pt-2.5 mt-1 border-t border-divider'} pb-0.5`}
+        >
+          <span aria-hidden="true" className="w-1 h-3.5 rounded-full bg-accent shrink-0" />
+          <p className="font-display text-[13px] font-bold tracking-tight text-ink leading-snug">
+            {renderInlineFormatted(trimmed.replace(/^#{2,4}\s+/, ''))}
+          </p>
+        </div>
+      );
+      i += 1;
+      continue;
+    }
+
+    // Nested / indented bullet
+    const leadingSpaces = rawLine.match(/^(\s*)/)?.[1].length || 0;
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const isNested = leadingSpaces >= 2;
+      blocks.push(
+        <div
+          key={`ul-${i}`}
+          className={`flex items-start gap-2 ${isNested ? 'pl-5 text-[12.25px] text-ink-soft' : 'pl-0.5'}`}
+        >
+          {isNested ? (
+            <span
+              aria-hidden="true"
+              className="w-1.5 h-1.5 rounded-full border border-accent-text/70 mt-[7px] shrink-0"
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="w-1.5 h-1.5 rounded-full bg-accent mt-[7px] shrink-0"
+            />
+          )}
+          <p className="flex-1 min-w-0 break-words">
+            {renderInlineFormatted(trimmed.replace(/^[-*•]\s+/, ''))}
+          </p>
+        </div>
+      );
+      i += 1;
+      continue;
+    }
+
+    // Numbered list
+    const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
+    if (numMatch) {
+      blocks.push(
+        <div key={`ol-${i}`} className="flex items-start gap-2 pl-0.5">
+          <span className="font-num text-[11.5px] font-bold text-accent-text mt-[2px] w-4 shrink-0 text-right">
+            {numMatch[1]}.
+          </span>
+          <p className="flex-1 min-w-0 break-words">{renderInlineFormatted(numMatch[2])}</p>
+        </div>
+      );
+      i += 1;
+      continue;
+    }
+
+    // Standard paragraph
+    blocks.push(
+      <p key={`p-${i}`} className="break-words">
+        {renderInlineFormatted(trimmed)}
+      </p>
+    );
+    i += 1;
+  }
+
   return (
-    <div className="space-y-1.5 text-[13px] leading-relaxed text-[#24362E]">
-      {lines.map((rawLine, idx) => {
-        const line = rawLine.trim();
-        if (!line) return <div key={idx} className="h-1" />;
-        if (line.startsWith('### ') || line.startsWith('## ')) {
-          return (
-            <p key={idx} className="font-display text-[13px] font-bold text-ink pt-1">
-              {renderInlineBold(line.replace(/^#{2,3}\s+/, ''))}
-            </p>
-          );
-        }
-        if (/^[-*•]\s+/.test(line)) {
-          return (
-            <div key={idx} className="flex items-start gap-2 pl-0.5">
-              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-accent mt-2 shrink-0" />
-              <p className="flex-1">{renderInlineBold(line.replace(/^[-*•]\s+/, ''))}</p>
-            </div>
-          );
-        }
-        const numMatch = line.match(/^(\d+)\.\s+(.*)/);
-        if (numMatch) {
-          return (
-            <div key={idx} className="flex items-start gap-2 pl-0.5">
-              <span className="font-num text-xs font-bold text-accent-text mt-0.5 shrink-0">
-                {numMatch[1]}.
-              </span>
-              <p className="flex-1">{renderInlineBold(numMatch[2])}</p>
-            </div>
-          );
-        }
-        return <p key={idx}>{renderInlineBold(line)}</p>;
-      })}
+    <div className="space-y-1 text-[13px] leading-[1.6] text-ink">
+      {blocks}
     </div>
   );
 }
@@ -535,14 +682,144 @@ export default function FloatingAssistant({
           id: `a-${Date.now()}`,
           role: 'assistant',
           text: formatExecutiveBriefingMarkdown(briefing),
+          source: 'briefing',
         },
       ]);
       setLoading(false);
       return;
     }
 
-    const runLocalUltra = async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 260));
+    const isNarrativeSummaryQuery =
+      !hasAttachments &&
+      (normalized.includes('ringkasan naratif ai') ||
+        normalized === 'ringkasan naratif' ||
+        normalized.startsWith('ringkasan naratif '));
+
+    if (isNarrativeSummaryQuery) {
+      try {
+        const context = buildAssistantContext(datasets, metrics, selectedPdu, activeTab, unit);
+        const scopeLabel =
+          selectedPdu === 'all'
+            ? 'Semua 5 PDU'
+            : selectedPdu.toUpperCase();
+        const controller = new AbortController();
+        const tid = window.setTimeout(() => controller.abort(), 30000);
+        let res: Response;
+        try {
+          res = await fetch('/api/narrative', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              context,
+              scopeLabel,
+              periodLabel: metrics.periodLabel,
+              unit,
+            }),
+          });
+        } finally {
+          window.clearTimeout(tid);
+        }
+
+        if (!res.ok) {
+          throw new Error('narrative_unavailable');
+        }
+        const json = (await res.json()) as {
+          narrative?: {
+            status: 'positif' | 'waspada' | 'kritis';
+            headline: string;
+            summary: string;
+            achievements: { title: string; metric: string; detail: string }[];
+            anomalies: { title: string; severity: 'tinggi' | 'sedang'; detail: string }[];
+            actions: string[];
+          };
+        };
+        if (!json.narrative) throw new Error('empty_narrative');
+        const n = json.narrative;
+        const statusText =
+          n.status === 'kritis'
+            ? 'Perhatian Segera'
+            : n.status === 'waspada'
+            ? 'Perlu Waspada'
+            : 'Kinerja Stabil';
+
+        const md: string[] = [
+          `### Ringkasan Naratif AI · ${statusText}`,
+          `**${n.headline}**`,
+          n.summary,
+        ];
+        if (n.achievements.length > 0) {
+          md.push('', '### Pencapaian Utama');
+          for (const a of n.achievements) {
+            md.push(`- **${a.title}**${a.metric ? ` (\`${a.metric}\`)` : ''}: ${a.detail}`);
+          }
+        }
+        if (n.anomalies.length > 0) {
+          md.push('', '### Hal yang Perlu Dicek');
+          for (const a of n.anomalies) {
+            const sev = a.severity === 'tinggi' ? 'Prioritas Tinggi' : 'Pantau';
+            md.push(`- **${a.title}** *(${sev})*: ${a.detail}`);
+          }
+        }
+        if (n.actions.length > 0) {
+          md.push('', '### Langkah Prioritas');
+          n.actions.forEach((act, idx) => md.push(`${idx + 1}. ${act}`));
+        }
+        setEngineMode('cloud');
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: md.join('\n'),
+            source: 'cloud',
+          },
+        ]);
+      } catch {
+        const briefing = buildExecutiveBriefing(datasets, metrics, selectedPdu, unit);
+        const stripMd = (s: string) => s.replace(/\*\*/g, '').trim();
+        const wins = briefing.points.filter((p) => p.tone === 'positif' || p.tone === 'info');
+        const risks = briefing.points.filter((p) => p.tone === 'waspada' || p.tone === 'kritis');
+        const md: string[] = [
+          `### Ringkasan Naratif · ${briefing.scopeLabel}`,
+          `**${stripMd(briefing.headline)}**`,
+          stripMd(briefing.leadParagraph),
+        ];
+        md.push('', '### Pencapaian Utama');
+        if (wins.length > 0) {
+          for (const w of wins) md.push(`- **${w.label}** (\`${w.metric}\`): ${stripMd(w.narrative)}`);
+        } else {
+          md.push(`- **Penjualan Terpantau** (\`${metrics.pdusWithSales}/5 PDU\`): ${stripMd(briefing.leadParagraph)}`);
+        }
+        md.push('', '### Hal yang Perlu Dicek');
+        if (risks.length > 0) {
+          for (const r of risks) {
+            md.push(`- **${r.title}** *(${r.tone === 'kritis' ? 'Prioritas Tinggi' : 'Pantau'})*: ${stripMd(r.narrative)}`);
+          }
+        } else {
+          md.push('- Tidak ada masalah besar pada tampilan saat ini.');
+        }
+        md.push('', '### Langkah Prioritas');
+        briefing.recommendations.slice(0, 3).forEach((rec, i) => md.push(`${i + 1}. ${rec.text}`));
+
+        setEngineMode('local');
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: md.join('\n'),
+            source: 'local',
+          },
+        ]);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    const runLocalFallback = async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 220));
       const reply = generateLocalHerbiReply({
         query: displayQuery,
         datasets,
@@ -558,41 +835,48 @@ export default function FloatingAssistant({
           id: `a-${Date.now()}`,
           role: 'assistant',
           text: reply,
+          source: 'local',
         },
       ]);
     };
 
     try {
-      if (!hasAttachments && engineMode === 'local') {
-        await runLocalUltra();
-        return;
-      }
-
       const context = buildAssistantContext(datasets, metrics, selectedPdu, activeTab, unit);
       const controller = new AbortController();
-      const timeoutMs = hasAttachments ? 45000 : 12000;
+      // Generous timeouts so Gemini thinking levels (Pro/Ultra) never abort prematurely
+      const timeoutMs = hasAttachments
+        ? 95000
+        : intelligenceLevel === 'ultra'
+        ? 95000
+        : intelligenceLevel === 'pro'
+        ? 65000
+        : 45000;
       const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
-      const response = await fetch('/api/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          message: displayQuery,
-          context,
-          intelligenceLevel,
-          history: nextHistory.slice(-8).map((m) => ({ role: m.role, text: m.text })),
-          attachments: hasAttachments
-            ? pendingAttachments.map((a) => ({
-                name: a.name,
-                mimeType: a.mimeType,
-                data: a.data,
-                textContent: a.textContent,
-              }))
-            : undefined,
-        }),
-      });
-      window.clearTimeout(timeoutId);
+      let response: Response;
+      try {
+        response = await fetch('/api/assistant', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            message: displayQuery,
+            context,
+            intelligenceLevel,
+            history: nextHistory.slice(-8).map((m) => ({ role: m.role, text: m.text })),
+            attachments: hasAttachments
+              ? pendingAttachments.map((a) => ({
+                  name: a.name,
+                  mimeType: a.mimeType,
+                  data: a.data,
+                  textContent: a.textContent,
+                }))
+              : undefined,
+          }),
+        });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
 
       const contentType = response.headers.get('content-type') || '';
       if (!response.ok || !contentType.includes('application/json')) {
@@ -618,8 +902,9 @@ export default function FloatingAssistant({
           ]);
           return;
         }
+        // Temporarily fall back locally WITHOUT locking future turns to local
         setEngineMode('local');
-        await runLocalUltra();
+        await runLocalFallback();
         return;
       }
 
@@ -637,7 +922,7 @@ export default function FloatingAssistant({
           ]);
         } else {
           setEngineMode('local');
-          await runLocalUltra();
+          await runLocalFallback();
         }
       } else {
         setEngineMode('cloud');
@@ -647,6 +932,7 @@ export default function FloatingAssistant({
             id: `a-${Date.now()}`,
             role: 'assistant',
             text: data.reply as string,
+            source: 'cloud',
           },
         ]);
       }
@@ -663,7 +949,7 @@ export default function FloatingAssistant({
         ]);
       } else {
         setEngineMode('local');
-        await runLocalUltra();
+        await runLocalFallback();
       }
     } finally {
       setLoading(false);
@@ -705,8 +991,8 @@ export default function FloatingAssistant({
   // Smart side-aware chat panel positioning so it never clips outside viewport
   const winW = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const winH = typeof window !== 'undefined' ? window.innerHeight : 720;
-  const panelWidth = Math.min(400, winW - 24);
-  const panelHeight = Math.min(580, winH - 104);
+  const panelWidth = Math.min(440, winW - 24);
+  const panelHeight = Math.min(600, winH - 96);
   const openLeft = pos.x > winW / 2;
   const openUp = pos.y > winH / 2;
 
@@ -852,12 +1138,14 @@ export default function FloatingAssistant({
                 <h3 className="font-display text-sm font-bold leading-tight truncate">
                   Herbi · Analis Regional
                 </h3>
-                <p className="text-[11px] text-emerald-200/80 truncate">
+                <p className="text-[11px] text-emerald-200/85 truncate">
                   {loading
                     ? 'Sedang menganalisis...'
                     : engineMode === 'cloud'
-                    ? `Gemini AI · Bisa baca gambar & dokumen`
-                    : `Siap · Bisa lampirkan gambar & dokumen`}
+                    ? 'Gemini AI · Bisa baca gambar & dokumen'
+                    : engineMode === 'local'
+                    ? 'Mode lokal cadangan · Akan coba AI lagi otomatis'
+                    : 'Gemini AI · Siap baca data, gambar & dokumen'}
                 </p>
               </div>
             </div>
@@ -918,21 +1206,37 @@ export default function FloatingAssistant({
             </div>
           </div>
 
-          {/* Ringkasan Eksekutif Herbi Trigger */}
-          <div className="px-3 py-2 bg-surface border-b border-hairline">
+          {/* Quick Report Triggers inside Herbi Menu */}
+          <div className="px-3 py-2 bg-surface border-b border-hairline grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={() => sendMessage('Ringkasan Eksekutif Herbi')}
               disabled={loading}
-              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-accent-soft/70 hover:bg-accent-soft border border-accent-border/70 text-left transition-colors cursor-pointer disabled:opacity-60"
+              title="Ringkasan eksekutif cepat dari data dashboard"
+              className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl bg-accent-soft/70 hover:bg-accent-soft border border-accent-border/70 text-left transition-colors cursor-pointer disabled:opacity-60 min-w-0"
             >
-              <span className="inline-flex items-center gap-2 min-w-0">
-                <FileText className="w-4 h-4 text-accent-text shrink-0" />
-                <span className="font-display text-xs font-bold text-ink truncate">
-                  Ringkasan Eksekutif Herbi
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <FileText className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                <span className="font-display text-[11px] font-bold text-ink truncate">
+                  Ringkasan Eksekutif
                 </span>
               </span>
-              <ChevronRight className="w-4 h-4 text-accent-text shrink-0" />
+              <ChevronRight className="w-3.5 h-3.5 text-accent-text shrink-0" />
+            </button>
+            <button
+              type="button"
+              onClick={() => sendMessage('Ringkasan Naratif AI')}
+              disabled={loading}
+              title="Soroti pencapaian & hal yang perlu dicek dengan AI"
+              className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl bg-surface-soft hover:bg-accent-soft border border-hairline hover:border-accent-border/70 text-left transition-colors cursor-pointer disabled:opacity-60 min-w-0"
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Sparkles className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                <span className="font-display text-[11px] font-bold text-ink truncate">
+                  Cek Masalah AI
+                </span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-accent-text shrink-0" />
             </button>
           </div>
 
@@ -992,11 +1296,18 @@ export default function FloatingAssistant({
                     <>
                       <SafeMessageText text={msg.text} />
                       {msg.id !== 'welcome' && (
-                        <div className="mt-2 pt-1.5 border-t border-divider flex justify-end">
+                        <div className="mt-2.5 pt-1.5 border-t border-divider flex items-center justify-between gap-2">
+                          <span className="text-[10px] text-ink-muted truncate">
+                            {msg.source === 'local'
+                              ? 'Mode lokal (koneksi AI sementara sibuk)'
+                              : msg.source === 'briefing'
+                              ? 'Ringkasan otomatis dashboard'
+                              : ''}
+                          </span>
                           <button
                             type="button"
                             onClick={() => handleCopy(msg.id, msg.text)}
-                            className="inline-flex items-center gap-1 text-[10px] font-medium text-ink-muted hover:text-accent-text cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[10px] font-medium text-ink-muted hover:text-accent-text cursor-pointer shrink-0"
                           >
                             {copiedId === msg.id ? (
                               <>
@@ -1045,7 +1356,7 @@ export default function FloatingAssistant({
                     key={q}
                     type="button"
                     onClick={() => sendMessage(q)}
-                    className="w-full text-left px-3 py-2 rounded-lg bg-[#F4F8F6] hover:bg-accent-soft border border-divider hover:border-[#99D6CB] text-[11.5px] font-medium text-ink hover:text-accent-text transition-colors cursor-pointer"
+                    className="w-full text-left px-3 py-2 rounded-lg bg-surface-soft hover:bg-accent-soft border border-divider hover:border-accent-border text-[11.5px] font-medium text-ink hover:text-accent-text transition-colors cursor-pointer"
                   >
                     {q}
                   </button>
@@ -1062,7 +1373,7 @@ export default function FloatingAssistant({
                   {attachments.map((att) => (
                     <div
                       key={att.id}
-                      className="flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-lg bg-[#F4F8F6] border border-divider text-[11px] text-ink max-w-full"
+                      className="flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-lg bg-surface-soft border border-divider text-[11px] text-ink max-w-full"
                     >
                       {att.kind === 'image' && att.previewUrl ? (
                         <img
@@ -1137,7 +1448,7 @@ export default function FloatingAssistant({
                   : 'Tanya atau lampirkan file/foto...'
               }
               disabled={loading}
-              className="flex-1 min-w-0 rounded-xl border border-[#D4DDD8] px-3 py-2 text-[13px] text-ink placeholder:text-[#84958D] focus:outline-none focus:border-accent-text disabled:opacity-60"
+              className="flex-1 min-w-0 rounded-xl border border-hairline bg-surface px-3 py-2 text-[13px] text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent-text disabled:opacity-60"
             />
             <button
               type="submit"

@@ -3,6 +3,7 @@ import { DisplayUnit, NavTab, PduDataset, PduId } from '../types/data';
 import { PDU_PROFILES, PRODUCT_MAP, PRODUCT_MASTER } from '../data/masterData';
 import { fmtDec, fmtInt, fmtPct, fmtRupiahCompact } from './format';
 import { buildPredictiveStockReport } from './predictiveStock';
+import { computeRegionalPriorityReport } from './regionalPriority';
 
 export function buildAssistantContext(
   datasets: Record<PduId, PduDataset>,
@@ -13,8 +14,20 @@ export function buildAssistantContext(
 ): string {
   const lines: string[] = [];
 
+  const TAB_LABELS: Record<NavTab, string> = {
+    overview: 'Ringkasan',
+    distributor: 'Distributor',
+    wilayah: 'Wilayah',
+    prioritas: 'Wilayah Prioritas',
+    stok: 'Stok',
+    outlet: 'Outlet',
+    produk: 'Produk',
+    'meta-ads': 'Meta Ads',
+  };
+  const uploadedPdus = PDU_PROFILES.filter((p) => datasets[p.id]?.source === 'uploaded');
+
   lines.push(
-    `Filter aktif: ${selectedPdu === 'all' ? 'Semua 5 PDU' : datasets[selectedPdu]?.periodLabel + ' - ' + selectedPdu} | Halaman: ${activeTab} | Satuan tampilan: ${unit.toUpperCase()}`
+    `Filter aktif: ${selectedPdu === 'all' ? 'Semua 5 PDU' : datasets[selectedPdu]?.periodLabel + ' - ' + selectedPdu} | Menu aktif: ${TAB_LABELS[activeTab] || activeTab} | Satuan tampilan: ${unit.toUpperCase()} | Tersimpan di browser: ${uploadedPdus.length}/5 PDU dari Excel`
   );
   lines.push(`Periode: ${metrics.periodLabel}`);
   lines.push(
@@ -41,8 +54,12 @@ export function buildAssistantContext(
     const skuText = novItems
       .map((s) => `${PRODUCT_MAP[s.kodeProduk]?.shortCode || s.kodeProduk}=${fmtInt(s.qtyPcs)}pcs/${fmtDec(s.karton, 2)}ktn (${s.qtyAsli} ${s.satuanAsli})`)
       .join(', ');
+    const fileInfo =
+      d.source === 'uploaded' && d.fileName
+        ? `, File=${d.fileName}${d.uploadedAt ? ` (${d.uploadedAt.slice(0, 16).replace('T', ' ')})` : ''}`
+        : '';
     lines.push(
-      `- ${p.nama} [${p.regionLabel}]: Sumber=${d.source}, Sales=${d.hasSalesData ? 'LENGKAP' : 'BELUM DIUPLOAD'}, StokOkt=${fmtInt(octPcs)}pcs -> StokNov=${fmtInt(novPcs)}pcs/${fmtDec(novKtn, 2)}ktn (delta ${delta}%). DetailNov: ${skuText || '-'}`
+      `- ${p.nama} [${p.regionLabel}]: Sumber=${d.source}${fileInfo}, Sales=${d.hasSalesData ? 'LENGKAP' : 'BELUM DIUPLOAD'}, StokOkt=${fmtInt(octPcs)}pcs -> StokNov=${fmtInt(novPcs)}pcs/${fmtDec(novKtn, 2)}ktn (delta ${delta}%). DetailNov: ${skuText || '-'}`
     );
   }
 
@@ -131,6 +148,29 @@ export function buildAssistantContext(
         `- ${r.displayName}: pindah ±${r.transferKarton} Ktn dari ${r.donorPdu} (${r.donorKarton} Ktn) ke ${r.receiverPdu} (${r.receiverKarton} Ktn, ${r.reason})`
       );
     }
+  }
+
+  const prio = computeRegionalPriorityReport(datasets);
+  const needDistNames = prio.needsDistributorProvinces.map((p) => p.shortName);
+  const assignedEmptyNames = prio.assignedEmptyProvinces.map(
+    (p) => `${p.shortName} (${p.assignedPdus.map((o) => o.shortName).join('/')}${p.status === 'assigned-no-data' ? ', belum upload' : ', 0 tx'})`
+  );
+  const topGapCities = prio.cities
+    .filter((c) => c.priorityTier === 'Kritis' || c.priorityTier === 'Tinggi')
+    .slice(0, 8);
+  lines.push(
+    `\nRINGKASAN PRIORITAS WILAYAH & PROVINSI KOSONG (GABUNGAN 5 PDU, ${prio.coveredProvinceCount}/${prio.totalProvinces} PROVINSI AKTIF):`
+  );
+  lines.push(
+    `- Provinsi KOSONG belum punya distributor resmi (${needDistNames.length}): ${needDistNames.join(', ') || 'tidak ada'}`
+  );
+  lines.push(
+    `- Provinsi SUDAH punya PDU tapi 0 transaksi / belum upload (${assignedEmptyNames.length}): ${assignedEmptyNames.join(', ') || 'tidak ada'}`
+  );
+  if (topGapCities.length > 0) {
+    lines.push(
+      `- Kota Prioritas Gap Terbesar (5 PDU): ${topGapCities.map((c) => `${c.kota} [${c.pduShortName}] ${c.totalOutlet}/${c.outletResmi} (${fmtPct(c.coveragePct, 1)}, gap ${c.outletGap})`).join('; ')}`
+    );
   }
 
   lines.push(

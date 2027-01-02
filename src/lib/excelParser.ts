@@ -13,6 +13,8 @@ import {
   RepeatBucket,
   SalesmanMetric,
   SellingInMonthly,
+  SheetKind,
+  SheetParseSummary,
   StandardTransaction,
   StockRecord,
   TopRepeatOutlet,
@@ -39,10 +41,10 @@ function toNumber(val: unknown): number {
   if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
   let s = cleanStr(val);
   if (!s) return 0;
-  // Handle Indonesian formats like 2.135 or 1.452,50
-  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
+  // Handle Indonesian formats like 2.135, -14.400,00 or 1.452,50
+  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
     s = s.replace(/\./g, '').replace(',', '.');
-  } else if (/^\d+,\d+$/.test(s)) {
+  } else if (/^-?\d+,\d+$/.test(s)) {
     s = s.replace(',', '.');
   } else {
     s = s.replace(/[^\d.-]/g, '');
@@ -113,13 +115,20 @@ export function detectPduFromFile(fileName: string, sheetNames: string[], sample
   if (hay.includes('BINAYA') || hay.includes('PKB-BD')) {
     return 'binaya';
   }
-  if (hay.includes('BOUTY') || hay.includes('JAMU114') || hay.includes('HU/114') || hay.includes('HU/073')) {
+  if (hay.includes('BOUTY') || hay.includes('BOUTI') || hay.includes('JAMU114') || hay.includes('HU/114') || hay.includes('HU/073')) {
     return 'bouty';
   }
   if (hay.includes('PARAMA') || hay.includes('BRG0000319') || hay.includes('BRG0003228')) {
     return 'parama';
   }
-  if (hay.includes('DJS') || hay.includes('DJAYA') || hay.includes('NOJNL') || hay.includes('KODESAL') || hay.includes('KAPSI-002')) {
+  if (
+    hay.includes('DJS') ||
+    hay.includes('DJAYA') ||
+    hay.includes('DWIJAYA') ||
+    hay.includes('NOJNL') ||
+    hay.includes('KODESAL') ||
+    hay.includes('KAPSI-002')
+  ) {
     return 'djs';
   }
   return null;
@@ -130,10 +139,34 @@ function detectPduFromCell(raw: string): PduId | null {
   if (!s) return null;
   if (s.includes('BINA MITRA') || s.includes('BINAMITRA') || s === 'BM' || s.includes('PDU BM') || s.includes('BM -') || s.includes('BMP')) return 'bina-mitra';
   if (s.includes('BINAYA') || s === 'BY') return 'binaya';
-  if (s.includes('BOUTY') || s.includes('BOUT') || s === 'BT') return 'bouty';
+  if (s.includes('BOUTY') || s.includes('BOUTI') || s.includes('BOUT') || s === 'BT') return 'bouty';
   if (s.includes('PARAMA') || s === 'PM' || s === 'PRM') return 'parama';
-  if (s.includes('DJS') || s.includes('DJAYA') || s.includes('JAYA SENTOSA')) return 'djs';
+  if (
+    s.includes('DJS') ||
+    s.includes('DJAYA') ||
+    s.includes('DWIJAYA') ||
+    s.includes('DWIMOH') ||
+    s.includes('SAKAJAJA') ||
+    s.includes('SAKKED') ||
+    s.includes('JAYA SENTOSA')
+  ) {
+    return 'djs';
+  }
   return null;
+}
+
+function isExcludedNonPduSheet(sheetName: string): boolean {
+  const s = cleanStr(sheetName).toUpperCase();
+  if (!s) return false;
+  if (detectPduFromCell(s)) return false;
+  return (
+    s.includes('BANJAR') ||
+    s.includes('SUMMARY') ||
+    s.includes('REKAP') ||
+    s.includes('COVER') ||
+    s.includes('DASHBOARD') ||
+    s.includes('TOTAL')
+  );
 }
 
 export function detectYearFromText(text: string, fallback = 2026): number {
@@ -511,6 +544,960 @@ function parseStackedStockSheet(
   return Array.from(merged.values());
 }
 
+interface SingleSheetParseOutput {
+  summary: SheetParseSummary;
+  transactions: StandardTransaction[];
+  stock: StockRecord[];
+  sellingIn: SellingInMonthly[];
+  resmiOutlets: MasterOutletEntry[];
+  masterProductUnits: MasterProductUnitEntry[];
+  unknownProducts: string[];
+  unknownUnits: string[];
+  warnings: string[];
+}
+
+interface SheetDetectionContext {
+  fileName: string;
+  upperFileName: string;
+  fileKindHint: UploadParseResult['fileKind'];
+  forcedKind: ForcedFileKind;
+  forcedPdu: PduId | null;
+  autoMatchedPdu: PduId | null;
+  defaultPdu: PduId;
+  defaultYear: number;
+  overrides: UnitOverrideRule[];
+  aliases: ProductAliasRule[];
+  masterUnits?: MasterProductUnitEntry[];
+}
+
+function isSummarySkipSheet(sheetName: string): boolean {
+  const u = cleanStr(sheetName).toUpperCase();
+  if (!u) return true;
+  if (
+    u.includes('DASHBOARD') ||
+    u.includes('AVAILABILITY') ||
+    u.includes('DORMANT') ||
+    u.includes('REPEAT') ||
+    u.includes('NEWOUTLET') ||
+    u.includes('PETUNJUK') ||
+    u.includes('COVER') ||
+    u === 'SUMMARY' ||
+    u === 'REKAP' ||
+    u === 'TOTAL'
+  ) {
+    return true;
+  }
+  // Skip "REKAP ..." summary tabs unless they are explicitly sales/stock/selling-in data
+  if (
+    u.includes('REKAP') &&
+    !u.includes('SELL') &&
+    !u.includes('PENJUALAN') &&
+    !u.includes('STOK') &&
+    !u.includes('STOCK')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function findSellingInHeader(rows: unknown[][]): { hIdx: number; groupRowIdx: number } {
+  const scanLimit = Math.min(25, rows.length);
+  for (let rIdx = 0; rIdx < scanLimit; rIdx++) {
+    const curCells = rows[rIdx].map(cleanStr);
+    const curLower = curCells.join(' ').toLowerCase();
+    const nextRow = rIdx + 1 < rows.length ? rows[rIdx + 1].map(cleanStr) : [];
+    const nextLower = nextRow.join(' ').toLowerCase();
+    const curNonEmpty = curCells.filter(Boolean).length;
+    const nextNonEmpty = nextRow.filter(Boolean).length;
+
+    // Detect 2-row merged header (e.g. Row 5: Penjualan | Customer | Detail Barang, Row 6: Tanggal | No. | Kode | Nama | Quantity | Sat | Harga | Dsc. | Total)
+    const looksLikeGroupRow =
+      (curLower.includes('detail barang') ||
+        (curLower.includes('penjualan') && curLower.includes('customer')) ||
+        (curLower.includes('customer') && (curLower.includes('barang') || curLower.includes('produk')))) &&
+      nextNonEmpty >= curNonEmpty;
+    const nextLooksLikeSubHeader =
+      nextNonEmpty >= 4 &&
+      (nextLower.includes('quantity') ||
+        nextLower.includes('qty') ||
+        nextLower.includes('jumlah') ||
+        nextLower.includes('karton') ||
+        nextLower.includes('ktn') ||
+        nextLower.includes('harga') ||
+        nextLower.includes('dpp') ||
+        nextLower.includes('netto') ||
+        nextLower.includes('total'));
+
+    if (looksLikeGroupRow && nextLooksLikeSubHeader) {
+      return { hIdx: rIdx + 1, groupRowIdx: rIdx };
+    }
+
+    const hasProd =
+      curLower.includes('produk') ||
+      curLower.includes('barang') ||
+      curLower.includes('item') ||
+      curLower.includes('sku') ||
+      curLower.includes('deskripsi') ||
+      curLower.includes('grup');
+    const hasMeasure =
+      curLower.includes('quantity') ||
+      curLower.includes('qty') ||
+      curLower.includes('jumlah') ||
+      curLower.includes('karton') ||
+      curLower.includes('ktn') ||
+      curLower.includes('banyak') ||
+      curLower.includes('kuantitas') ||
+      curLower.includes('dpp') ||
+      curLower.includes('netto') ||
+      curLower.includes('subtotal') ||
+      curLower.includes('faktur');
+    if (hasProd && hasMeasure) {
+      return { hIdx: rIdx, groupRowIdx: -1 };
+    }
+  }
+  return { hIdx: -1, groupRowIdx: -1 };
+}
+
+function findSellingOutHeaderRow(rows: unknown[][]): number {
+  for (let i = 0; i < Math.min(20, rows.length); i++) {
+    const line = rows[i].map(cleanStr).join(' ').toLowerCase();
+    const hasOutlet =
+      line.includes('outlet') ||
+      line.includes('customer') ||
+      line.includes('apotek') ||
+      line.includes('pelanggan') ||
+      line.includes('toko') ||
+      line.includes('langganan');
+    const hasProduct =
+      line.includes('barang') ||
+      line.includes('produk') ||
+      line.includes('stock') ||
+      line.includes('item') ||
+      line.includes('sku') ||
+      line.includes('deskripsi') ||
+      line.includes('brg');
+    if (hasOutlet && hasProduct) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function buildCompositeHeaders(
+  ws: XLSX.WorkSheet,
+  rows: unknown[][],
+  hIdx: number,
+  groupRowIdx: number
+): string[] {
+  let headers = rows[hIdx].map(cleanStr);
+  if (groupRowIdx < 0) return headers;
+
+  const rawGroup = rows[groupRowIdx].map(cleanStr);
+  const maxCols = Math.max(rawGroup.length, headers.length);
+  const expandedGroup = Array<string>(maxCols).fill('');
+  for (let c = 0; c < rawGroup.length; c++) {
+    expandedGroup[c] = rawGroup[c] || '';
+  }
+  // Expand Excel merged cell spans accurately when present
+  const merges = (ws['!merges'] || []) as Array<{
+    s: { r: number; c: number };
+    e: { r: number; c: number };
+  }>;
+  let usedMerge = false;
+  for (const mg of merges) {
+    if (mg.s.r <= groupRowIdx && mg.e.r >= groupRowIdx) {
+      const label = cleanStr(rows[mg.s.r]?.[mg.s.c]);
+      if (label) {
+        usedMerge = true;
+        for (let c = mg.s.c; c <= mg.e.c && c < maxCols; c++) {
+          expandedGroup[c] = label;
+        }
+      }
+    }
+  }
+  // Fallback forward-fill if sheet was unmerged before saving
+  if (!usedMerge) {
+    let lastGroup = '';
+    for (let c = 0; c < maxCols; c++) {
+      if (expandedGroup[c]) {
+        lastGroup = expandedGroup[c];
+      } else if (lastGroup && headers[c]) {
+        expandedGroup[c] = lastGroup;
+      }
+    }
+  }
+  headers = Array.from({ length: maxCols }, (_, c) =>
+    cleanStr(`${expandedGroup[c] || ''} ${headers[c] || ''}`)
+  );
+  return headers;
+}
+
+function detectSheetKind(
+  sheetName: string,
+  rows: unknown[][],
+  ctx: SheetDetectionContext
+): { kind: SheetKind; note?: string } {
+  if (rows.length < 2) {
+    return { kind: 'skipped', note: 'Sheet kosong' };
+  }
+
+  const upperSheet = cleanStr(sheetName).toUpperCase();
+
+  // Skip dashboard/summary sheets quietly on processed workbooks
+  if (isSummarySkipSheet(sheetName)) {
+    return { kind: 'skipped', note: 'Sheet ringkasan/dashboard' };
+  }
+
+  // Always skip non-5-PDU distributor sheets (e.g. BANJAR PUTERA) so data never pollutes active PDUs
+  if (isExcludedNonPduSheet(sheetName)) {
+    return { kind: 'skipped', note: 'Di luar 5 PDU aktif' };
+  }
+
+  // Respect explicit non-auto mode selected by user
+  if (ctx.forcedKind === 'master-satuan') return { kind: 'master-satuan' };
+  if (ctx.forcedKind === 'master-resmi') return { kind: 'master-resmi' };
+  if (ctx.forcedKind === 'selling-in') return { kind: 'selling-in' };
+
+  const sheetSampleRows = rows.slice(0, 22);
+  const sheetUpperSample = sheetSampleRows
+    .map((r) => r.map(cleanStr).filter(Boolean).join(' '))
+    .join(' ')
+    .toUpperCase();
+
+  const sheetSaysStock =
+    upperSheet.includes('STOK') ||
+    upperSheet.includes('STOCK') ||
+    upperSheet.includes('PERSEDIAAN') ||
+    upperSheet.includes('INVENTORY') ||
+    upperSheet.includes('SALDO BARANG');
+
+  const sheetSaysSellingOut =
+    upperSheet.includes('SELLING OUT') ||
+    upperSheet.includes('SELLING-OUT') ||
+    upperSheet.includes('SELLOUT') ||
+    upperSheet.includes('SELL OUT') ||
+    upperSheet.includes('PENJUALAN KELUAR') ||
+    upperSheet.includes('REALISASI') ||
+    upperSheet.includes('TRANSAKSI');
+
+  const sheetSaysSellingIn =
+    !sheetSaysSellingOut &&
+    !sheetSaysStock &&
+    (upperSheet.includes('SELLING IN') ||
+      upperSheet.includes('SELLING-IN') ||
+      upperSheet.includes('SELLIN') ||
+      upperSheet.includes('SELL IN') ||
+      upperSheet.includes('PENGAMBILAN') ||
+      upperSheet.includes('FAKTUR') ||
+      upperSheet.includes('INVOICE') ||
+      upperSheet.includes('LIST PENJUALAN') ||
+      /\bSI\b/.test(upperSheet) ||
+      /^SI[_\-\s]/.test(upperSheet) ||
+      /[_\-\s]SI$/.test(upperSheet));
+
+  const sheetSaysMasterSatuan =
+    upperSheet.includes('SATUAN') ||
+    upperSheet.includes('KONVERSI') ||
+    upperSheet.includes('MASTER PRODUK') ||
+    upperSheet.includes('MASTER_PRODUK');
+
+  const sheetSaysMasterResmi =
+    upperSheet.includes('RESMI') ||
+    upperSheet.includes('MASTER OUTLET') ||
+    upperSheet.includes('MASTER_OUTLET') ||
+    upperSheet.includes('DAFTAR OUTLET');
+
+  // When forced to 'pdu-sales-stock', only branch between stock and selling-out
+  if (ctx.forcedKind === 'pdu-sales-stock') {
+    if (sheetSaysStock) return { kind: 'stock' };
+    return { kind: 'selling-out' };
+  }
+
+  // 1. Explicit master sheets (sheet-level check so mixed workbooks can include master tabs)
+  if (
+    sheetSaysMasterSatuan ||
+    (sheetUpperSample.includes('ISI KARTON') && sheetUpperSample.includes('SATUAN'))
+  ) {
+    return { kind: 'master-satuan' };
+  }
+  if (
+    sheetSaysMasterResmi ||
+    sheetUpperSample.includes('DAFTAR OUTLET RESMI') ||
+    sheetUpperSample.includes('MASTER OUTLET RESMI') ||
+    (ctx.fileKindHint === 'master-resmi' && !sheetSaysStock && !sheetSaysSellingIn && !sheetSaysSellingOut)
+  ) {
+    return { kind: 'master-resmi' };
+  }
+
+  // 2. Stock sheet detection (name OR stacked stock header signature)
+  const hasStockKeywords =
+    sheetUpperSample.includes('STOK AWAL') ||
+    sheetUpperSample.includes('STOK AKHIR') ||
+    sheetUpperSample.includes('SALDO AKHIR') ||
+    sheetUpperSample.includes('SISA STOK') ||
+    sheetUpperSample.includes('STOK NETTO') ||
+    sheetUpperSample.includes('SALDOAWAL') ||
+    sheetUpperSample.includes('SALDOAKHIR');
+  const hasSellOutHeader = findSellingOutHeaderRow(rows) >= 0;
+  if (sheetSaysStock || (hasStockKeywords && !hasSellOutHeader && !sheetSaysSellingIn)) {
+    return { kind: 'stock' };
+  }
+
+  // 3. Selling-In sheet detection (name, ERP 2-row Detail Barang header, or financial columns)
+  const { hIdx: siHeaderIdx, groupRowIdx: siGroupIdx } = findSellingInHeader(rows);
+  const isErpDetailBarang = siGroupIdx >= 0;
+  const hasFinancialSiKeywords =
+    sheetUpperSample.includes('FAKTUR PAJAK') ||
+    sheetUpperSample.includes('DPP / SUBTOTAL') ||
+    sheetUpperSample.includes('SELLING IN') ||
+    sheetUpperSample.includes('SELLING-IN') ||
+    sheetUpperSample.includes('PENGAMBILAN PDU') ||
+    (sheetUpperSample.includes('DPP') && sheetUpperSample.includes('NETTO')) ||
+    (sheetUpperSample.includes('LIST PENJUALAN') && sheetUpperSample.includes('DETAIL BARANG')) ||
+    (sheetUpperSample.includes('DETAIL BARANG') &&
+      sheetUpperSample.includes('HARGA') &&
+      (sheetUpperSample.includes('DSC') || sheetUpperSample.includes('TOTAL')));
+  const hasSalesmanOrOutletCol =
+    sheetUpperSample.includes('KODESAL') ||
+    sheetUpperSample.includes('SALESMAN') ||
+    sheetUpperSample.includes('NAMA SALES') ||
+    sheetUpperSample.includes('NAMA OUTLET') ||
+    sheetUpperSample.includes('NAMA APOTEK') ||
+    sheetUpperSample.includes('NOJNL') ||
+    sheetUpperSample.includes('NO. FAKTUR');
+
+  if (
+    sheetSaysSellingIn ||
+    isErpDetailBarang ||
+    (hasFinancialSiKeywords && !sheetSaysSellingOut) ||
+    (ctx.fileKindHint === 'selling-in' &&
+      !sheetSaysSellingOut &&
+      !sheetSaysStock &&
+      !hasSalesmanOrOutletCol &&
+      siHeaderIdx >= 0)
+  ) {
+    return { kind: 'selling-in' };
+  }
+
+  // 4. Selling-Out sheet detection (explicit name, monthly tab, or outlet+product header)
+  const isNamedMonth = Boolean(normalizeMonth(sheetName));
+  if (sheetSaysSellingOut || hasSellOutHeader || (isNamedMonth && !sheetSaysStock)) {
+    return { kind: 'selling-out' };
+  }
+
+  // 5. Fallback for Selling-In files with non-standard distributor tabs
+  if (ctx.fileKindHint === 'selling-in' && siHeaderIdx >= 0) {
+    return { kind: 'selling-in' };
+  }
+
+  // 6. Master satuan fallback when entire workbook is master-satuan
+  if (ctx.fileKindHint === 'master-satuan') {
+    return { kind: 'master-satuan' };
+  }
+
+  return { kind: 'skipped', note: 'Header tabel tidak dikenali' };
+}
+
+function parseMasterSatuanSheet(
+  rows: unknown[][],
+  defaultPdu: PduId,
+  aliases: ProductAliasRule[]
+): MasterProductUnitEntry[] {
+  const out: MasterProductUnitEntry[] = [];
+  const hIdx = rows.slice(0, 20).findIndex((r) => {
+    const j = r.map(cleanStr).join(' ').toLowerCase();
+    return (
+      (j.includes('kode') || j.includes('produk') || j.includes('nama')) &&
+      (j.includes('karton') || j.includes('isi') || j.includes('satuan') || j.includes('konversi'))
+    );
+  });
+  if (hIdx < 0) return out;
+  const headers = rows[hIdx].map(cleanStr);
+  const cKode = findHeaderCol(headers, ['kode produk', 'kode sku', 'kode', 'sku']);
+  const cNama = findHeaderCol(headers, ['nama produk', 'nama barang', 'produk', 'nama']);
+  const cIsi = findHeaderCol(headers, ['isi per karton', 'isi/karton', 'isi karton', 'pcs/ktn', 'karton', 'isi']);
+  const cSat1 = findHeaderCol(headers, ['satuan 1', 'satuan terkecil', 'satuan dasar', 'satuan1', 'satuan']);
+  const cSat2 = findHeaderCol(headers, ['satuan 2', 'satuan tengah', 'satuan2', 'box/pack']);
+  const cFac2 = findHeaderCol(headers, ['konversi satuan 2', 'faktor satuan 2', 'isi satuan 2', 'faktor', 'konversi']);
+  const cKat = findHeaderCol(headers, ['kategori produk', 'kategori', 'seri', 'grup']);
+  for (let i = hIdx + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const rawKode = cKode >= 0 ? cleanStr(r[cKode]) : '';
+    const rawNama = cNama >= 0 ? cleanStr(r[cNama]) : '';
+    if (!rawKode && !rawNama) continue;
+    const matchedCode = matchProductCode(rawNama, rawKode, aliases, defaultPdu) || rawKode.toUpperCase();
+    if (!matchedCode || matchedCode.includes('TOTAL')) continue;
+    const isiVal = cIsi >= 0 ? toNumber(r[cIsi]) : getIsiKarton(matchedCode);
+    if (isiVal <= 0) continue;
+    const fac2 = cFac2 >= 0 ? toNumber(r[cFac2]) : 1;
+    out.push({
+      kodeProduk: matchedCode,
+      namaProduk: rawNama || PRODUCT_MAP[matchedCode]?.nama || matchedCode,
+      isiKarton: Math.round(isiVal),
+      satuan1: (cSat1 >= 0 ? cleanStr(r[cSat1]) : '') || PRODUCT_MAP[matchedCode]?.satuan1 || 'PCS',
+      satuan2: (cSat2 >= 0 ? cleanStr(r[cSat2]) : '') || PRODUCT_MAP[matchedCode]?.satuan2 || '',
+      satuan2Factor: fac2 > 0 ? fac2 : PRODUCT_MAP[matchedCode]?.satuan2Factor || 1,
+      kategori: cKat >= 0 ? cleanStr(r[cKat]) : undefined,
+    });
+  }
+  return out;
+}
+
+function parseMasterResmiSheet(
+  sName: string,
+  rows: unknown[][],
+  ctx: SheetDetectionContext
+): MasterOutletEntry[] {
+  const out: MasterOutletEntry[] = [];
+  const hIdx = rows.slice(0, 25).findIndex((r) => {
+    const j = r.map(cleanStr).join(' ').toLowerCase();
+    return (
+      j.includes('outlet') ||
+      j.includes('customer') ||
+      j.includes('apotek') ||
+      j.includes('pelanggan') ||
+      j.includes('toko')
+    );
+  });
+  if (hIdx < 0) return out;
+  const headers = rows[hIdx].map(cleanStr);
+  const cPdu = findHeaderCol(headers, ['distributor', 'nama pdu', 'pdu', 'cabang pdu']);
+  const cKode = findHeaderCol(headers, ['kode outlet', 'id outlet', 'kode customer', 'kode']);
+  const cNama = findHeaderCol(headers, [
+    'nama outlet resmi',
+    'nama outlet',
+    'nama customer',
+    'nama apotek',
+    'outlet',
+    'pelanggan',
+    'nama',
+  ]);
+  const cKota = findHeaderCol(headers, ['kota/kabupaten', 'kota/kab', 'kota', 'kabupaten', 'kab', 'area']);
+  const cProv = findHeaderCol(headers, ['provinsi', 'prov']);
+  const cKanal = findHeaderCol(headers, ['kanal', 'tipe outlet', 'tipe', 'channel', 'jenis']);
+  const sheetPduHint = detectPduFromCell(sName);
+  for (let i = hIdx + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const nama = cNama >= 0 ? cleanStr(r[cNama]) : '';
+    if (!nama || nama.toUpperCase().startsWith('TOTAL')) continue;
+    const rowPdu =
+      (cPdu >= 0 ? detectPduFromCell(cleanStr(r[cPdu])) : null) ||
+      sheetPduHint ||
+      (ctx.forcedPdu ? ctx.forcedPdu : ctx.autoMatchedPdu || 'all');
+    const resolvedProvPdu = rowPdu === 'all' ? ctx.defaultPdu : rowPdu;
+    out.push({
+      pduId: rowPdu,
+      kodeOutlet: cKode >= 0 ? cleanStr(r[cKode]) : undefined,
+      nama,
+      kota: cKota >= 0 ? normalizeCity(cleanStr(r[cKota])) : 'TIDAK TERCATAT',
+      provinsi:
+        cProv >= 0
+          ? normalizeProvince(cleanStr(r[cProv]), resolvedProvPdu)
+          : PDU_MAP[resolvedProvPdu].provinces[0],
+      kanal: cKanal >= 0 ? cleanStr(r[cKanal]) : undefined,
+    });
+  }
+  return out;
+}
+
+function parseSellingInSheet(
+  sName: string,
+  ws: XLSX.WorkSheet,
+  rows: unknown[][],
+  ctx: SheetDetectionContext,
+  unknownProducts: Set<string>,
+  warnings: string[]
+): SellingInMonthly[] {
+  const out: SellingInMonthly[] = [];
+  const { hIdx, groupRowIdx } = findSellingInHeader(rows);
+  if (hIdx < 0) {
+    warnings.push(`Header tabel tidak dikenali di sheet "${sName}"`);
+    return out;
+  }
+
+  const headers = buildCompositeHeaders(ws, rows, hIdx, groupRowIdx);
+
+  const cPdu = findHeaderCol(headers, [
+    'distributor',
+    'nama pdu',
+    'pdu',
+    'customer nama',
+    'nama customer',
+    'customer',
+    'pelanggan',
+    'kepada',
+  ]);
+  const cDate = findHeaderCol(headers, [
+    'tanggal faktur',
+    'tgl faktur',
+    'penjualan tanggal',
+    'tanggal',
+    'tgl',
+    'date',
+  ]);
+  const cBulan = findHeaderCol(headers, ['bulan', 'periode', 'month']);
+  const cProd = findHeaderCol(headers, [
+    'detail barang nama',
+    'grup produk',
+    'nama produk',
+    'nama barang',
+    'produk',
+    'barang',
+    'item',
+    'deskripsi',
+  ]);
+  const cCode = findHeaderCol(headers, [
+    'detail barang kode',
+    'kode produk',
+    'kode barang',
+    'kode sku',
+    'sku',
+    'kode',
+  ]);
+  const cSat = findHeaderCol(headers, ['detail barang sat', 'satuan', 'unit', 'uom', 'sat']);
+  const cQty = findHeaderCol(headers, [
+    'detail barang quantity',
+    'qty (pcs)',
+    'qty pcs',
+    'total qty',
+    'quantity',
+    'kuantitas',
+    'banyaknya',
+    'jumlah',
+    'qty',
+    'jml',
+  ]);
+  const cKtn = findHeaderCol(headers, [
+    'qty (karton)',
+    'total karton',
+    'jumlah karton',
+    'karton',
+    'ktn',
+  ]);
+
+  const hasExplicitNetto =
+    findHeaderCol(headers, [
+      'total netto',
+      'nilai netto',
+      'netto',
+      'grand total',
+      'total tagihan',
+    ]) >= 0;
+  const hasHargaCol =
+    findHeaderCol(headers, ['detail barang harga', 'harga satuan', 'harga']) >= 0;
+  const hasPpnCol = findHeaderCol(headers, ['ppn']) >= 0;
+  // ERP "List Penjualan" reports Harga × Qty − Disc (pre-PPN DPP) under "Detail Barang Total"
+  const isListPenjualanErp = hasHargaCol && !hasExplicitNetto && !hasPpnCol;
+
+  const cDpp = findHeaderCol(
+    headers,
+    isListPenjualanErp
+      ? ['dpp', 'subtotal', 'sub total', 'nilai dpp', 'jumlah harga', 'detail barang total', 'total']
+      : ['dpp', 'subtotal', 'sub total', 'nilai dpp', 'jumlah harga']
+  );
+  const cPpn = findHeaderCol(headers, ['ppn']);
+  const cNetto = isListPenjualanErp
+    ? -1
+    : findHeaderCol(headers, [
+        'total netto',
+        'nilai netto',
+        'netto',
+        'grand total',
+        'total tagihan',
+        'detail barang total',
+        'total',
+      ]);
+
+  const sheetPduHint = detectPduFromCell(sName);
+  let lastDateIso = '';
+  let lastRowPdu: PduId | null = null;
+
+  for (let i = hIdx + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const rawProd = cProd >= 0 ? cleanStr(r[cProd]) : '';
+    const rawCode = cCode >= 0 ? cleanStr(r[cCode]) : '';
+    const rawPduCell = cPdu >= 0 ? cleanStr(r[cPdu]) : '';
+    const cellDateIso = cDate >= 0 ? excelSerialToIso(r[cDate]) : '';
+
+    if (cellDateIso) lastDateIso = cellDateIso;
+    const cellMatchedPdu = rawPduCell ? detectPduFromCell(rawPduCell) : null;
+    if (cellMatchedPdu) lastRowPdu = cellMatchedPdu;
+
+    if (!rawProd && !rawCode) continue;
+    if (
+      rawProd.toUpperCase().startsWith('TOTAL') ||
+      rawProd.toUpperCase().startsWith('GRAND TOTAL')
+    ) {
+      continue;
+    }
+
+    // Named distributor tab (e.g. DJS, BOUTI, BINA MITRA) takes priority over customer name
+    // so merged/sister entities inside a tab (e.g. Sakajaja in DJS) stay assigned to that PDU.
+    const rowPdu = sheetPduHint || cellMatchedPdu || lastRowPdu || ctx.defaultPdu;
+    const prodCode = matchProductCode(rawProd, rawCode, ctx.aliases, rowPdu);
+    if (!prodCode) {
+      if (rawProd && !rawProd.toUpperCase().includes('PRODUK') && !rawProd.toUpperCase().includes('NAMA')) {
+        unknownProducts.add(rawProd);
+      }
+      continue;
+    }
+
+    // Forward-fill invoice date across blank continuation rows of multi-line invoices
+    const dateIso = cellDateIso || lastDateIso;
+    const dateMonth = dateIso
+      ? normalizeMonth(MONTH_SHORT[parseInt(dateIso.slice(5, 7), 10)] || '')
+      : null;
+    const dateYear = dateIso ? parseInt(dateIso.slice(0, 4), 10) : 0;
+    const bulanRaw = cBulan >= 0 ? cleanStr(r[cBulan]) : '';
+    const m =
+      (bulanRaw ? normalizeMonth(bulanRaw) : null) ||
+      dateMonth ||
+      normalizeMonth(sName) ||
+      normalizeMonth(ctx.fileName) ||
+      { bulanNo: 11, bulan: 'NOVEMBER' };
+    const siYear =
+      (dateYear >= 2020 && dateYear <= 2035 ? dateYear : 0) ||
+      detectYearFromText(`${bulanRaw} ${sName} ${ctx.fileName}`, ctx.defaultYear);
+
+    const isi = getIsiKarton(prodCode, ctx.masterUnits);
+    const rawUnit = cSat >= 0 ? cleanStr(r[cSat]).toUpperCase() : '';
+    const rawQty = cQty >= 0 ? toNumber(r[cQty]) : 0;
+    const rawKtn = cKtn >= 0 ? toNumber(r[cKtn]) : 0;
+    let qtyPcs = 0;
+    let karton = 0;
+    if (rawKtn > 0 && rawQty > 0) {
+      karton = rawKtn;
+      qtyPcs =
+        rawUnit &&
+        rawUnit !== 'PCS' &&
+        rawUnit !== 'BTL' &&
+        rawUnit !== 'BOTOL' &&
+        rawUnit !== 'BLISTER' &&
+        rawUnit !== 'POT' &&
+        rawUnit !== 'PAK' &&
+        rawUnit !== 'PACK'
+          ? rawQty * resolveUnitFactor(rowPdu, prodCode, rawUnit, rawProd, ctx.overrides, ctx.masterUnits)
+          : rawQty;
+    } else if (rawKtn > 0) {
+      karton = rawKtn;
+      qtyPcs = Math.round(rawKtn * isi);
+    } else if (rawQty > 0) {
+      const factor = rawUnit
+        ? resolveUnitFactor(rowPdu, prodCode, rawUnit, rawProd, ctx.overrides, ctx.masterUnits)
+        : 1;
+      qtyPcs = rawQty * factor;
+      karton = qtyPcs / isi;
+    }
+    const rawDpp = cDpp >= 0 ? toNumber(r[cDpp]) : 0;
+    const rawNetto = cNetto >= 0 ? toNumber(r[cNetto]) : 0;
+    const rawPpn = cPpn >= 0 ? toNumber(r[cPpn]) : 0;
+    const dpp = rawDpp > 0 ? rawDpp : rawNetto > 0 ? Math.round(rawNetto / 1.11) : 0;
+    const ppn = rawPpn > 0 ? rawPpn : dpp > 0 ? Math.round(dpp * 0.11) : 0;
+    const netto = rawNetto > 0 ? rawNetto : dpp + ppn;
+
+    if (qtyPcs <= 0 && karton <= 0 && netto <= 0) continue;
+    out.push({
+      pduId: rowPdu,
+      tahun: siYear,
+      bulanNo: m.bulanNo,
+      bulan: m.bulan,
+      kodeProduk: prodCode,
+      qtyPcs: Math.round(qtyPcs),
+      karton: Number(karton.toFixed(2)),
+      dpp,
+      ppn,
+      netto,
+    });
+  }
+
+  if (out.length === 0) {
+    warnings.push(`Sheet "${sName}" tidak menghasilkan baris Selling-In valid`);
+  }
+  return out;
+}
+
+function parseSellingOutSheet(
+  sName: string,
+  rows: unknown[][],
+  sheetPdu: PduId,
+  ctx: SheetDetectionContext,
+  unknownProducts: Set<string>
+): StandardTransaction[] {
+  const out: StandardTransaction[] = [];
+  const headerRowIdx = findSellingOutHeaderRow(rows);
+  if (headerRowIdx < 0) return out;
+
+  const sheetMonth = normalizeMonth(sName);
+  const headers = rows[headerRowIdx].map(cleanStr);
+  const cDate = findHeaderCol(headers, ['tanggal faktur', 'tgl faktur', 'tanggal', 'tgl', 'date']);
+  const cBulan = findHeaderCol(headers, ['bulan', 'periode', 'month']);
+  const cFaktur = findHeaderCol(headers, ['no faktur', 'nofaktur', 'nojnl', 'notransaksi', 'noacuan', 'no bukti', 'invoice']);
+  const cIdCust = findHeaderCol(headers, ['kodecustomer', 'kodecust', 'kode customer', 'id_cust', 'id outlet', 'kode outlet']);
+  const cOutlet = findHeaderCol(headers, ['nama customer', 'nama outlet', 'nama apotek', 'nama pelanggan', 'customer', 'outlet', 'pelanggan', 'toko']);
+  const cSales = findHeaderCol(headers, ['nama sales', 'salesman', 'sales', 'kodesal']);
+  const cKota = findHeaderCol(headers, ['kota/kabupaten', 'kota/kabup', 'kota/kab', 'kota', 'kabupaten', 'area']);
+  const cProv = findHeaderCol(headers, ['provinsi', 'prov']);
+  const cCode = findHeaderCol(headers, ['kodebarang', 'kode barang', 'kode produk', 'kode brg', 'sku']);
+  const cProd = findHeaderCol(headers, ['nama barang', 'nama stock', 'namabarang', 'nama produk', 'nama item', 'deskripsi', 'produk', 'item']);
+  const cSatuan = findHeaderCol(headers, ['satuan', 'unit', 'uom', 'sat']);
+  const cQty = findHeaderCol(headers, ['jumlah', 'qty', 'quantity', 'kuantitas', 'banyaknya', 'jml', 'vol', 'volume']);
+
+  // Check Bouty quirk: column labeled "Satuan" contains numeric quantities!
+  let boutySatuanIsQty = false;
+  if (cQty < 0 && cSatuan >= 0) {
+    let numCount = 0;
+    const sampleEnd = Math.min(rows.length, headerRowIdx + 12);
+    for (let i = headerRowIdx + 1; i < sampleEnd; i++) {
+      if (toNumber(rows[i][cSatuan]) > 0) numCount++;
+    }
+    if (numCount >= 3) boutySatuanIsQty = true;
+  }
+
+  let lastDateIso = '';
+  let lastOutlet = '';
+  let lastIdCust = '';
+  let lastKota = '';
+  let lastProv = '';
+  let lastSales = '';
+  let lastFaktur = '';
+
+  for (let i = headerRowIdx + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const cellOutlet = cOutlet >= 0 ? cleanStr(r[cOutlet]) : '';
+    const rawProd = cProd >= 0 ? cleanStr(r[cProd]) : '';
+    const rawCode = cCode >= 0 ? cleanStr(r[cCode]) : '';
+    if (!cellOutlet && !rawProd && !rawCode) continue;
+
+    if (cellOutlet && !cellOutlet.toUpperCase().startsWith('TOTAL')) {
+      lastOutlet = cellOutlet;
+      lastIdCust = cIdCust >= 0 ? cleanStr(r[cIdCust]) : '';
+      lastKota = cKota >= 0 ? cleanStr(r[cKota]) : '';
+      lastProv = cProv >= 0 ? cleanStr(r[cProv]) : '';
+      lastSales = cSales >= 0 ? cleanStr(r[cSales]) : '';
+      lastFaktur = cFaktur >= 0 ? cleanStr(r[cFaktur]) : '';
+    }
+    const cellDateIso = cDate >= 0 ? excelSerialToIso(r[cDate]) : '';
+    if (cellDateIso) lastDateIso = cellDateIso;
+
+    if (rawProd.toUpperCase().startsWith('TOTAL')) continue;
+    const prodCode = matchProductCode(rawProd, rawCode, ctx.aliases, sheetPdu);
+    if (!prodCode) {
+      if (rawProd && !rawProd.toUpperCase().includes('TOTAL')) {
+        unknownProducts.add(rawProd);
+      }
+      continue;
+    }
+
+    const qtyCol = cQty >= 0 ? cQty : boutySatuanIsQty ? cSatuan : -1;
+    const qtyAsli = qtyCol >= 0 ? toNumber(r[qtyCol]) : 0;
+    if (qtyAsli <= 0) continue;
+
+    const rawOutlet = cellOutlet || lastOutlet;
+    if (!rawOutlet) continue;
+
+    const rawUnit = boutySatuanIsQty
+      ? 'BOX'
+      : cSatuan >= 0
+      ? cleanStr(r[cSatuan]).toUpperCase() || 'PCS'
+      : 'PCS';
+    const factor = resolveUnitFactor(sheetPdu, prodCode, rawUnit, rawProd, ctx.overrides, ctx.masterUnits);
+    const qtyPcs = qtyAsli * factor;
+    const isiKarton = getIsiKarton(prodCode, ctx.masterUnits);
+
+    const dateIso = cellDateIso || lastDateIso;
+    const dateYear = dateIso ? parseInt(dateIso.slice(0, 4), 10) : 0;
+    const dateMonth = dateIso
+      ? normalizeMonth(MONTH_SHORT[parseInt(dateIso.slice(5, 7), 10)] || '')
+      : null;
+    const cellMonthStr = cBulan >= 0 ? cleanStr(r[cBulan]) : '';
+    const cellMonth = cellMonthStr ? normalizeMonth(cellMonthStr) : null;
+    const finalMonth =
+      cellMonth ||
+      dateMonth ||
+      sheetMonth ||
+      { bulanNo: 11, bulan: 'NOVEMBER' };
+    const finalYear =
+      (dateYear >= 2020 && dateYear <= 2035 ? dateYear : 0) ||
+      detectYearFromText(`${cellMonthStr} ${sName}`, ctx.defaultYear);
+
+    const stdOutlet = rawOutlet.toUpperCase().replace(/\s+/g, ' ').trim();
+    const rawIdCust = cellOutlet ? (cIdCust >= 0 ? cleanStr(r[cIdCust]) : '') : lastIdCust;
+    const idCust = rawIdCust || `${sheetPdu.slice(0, 2).toUpperCase()}-${stdOutlet.slice(0, 12)}`;
+    const rawKota = cellOutlet ? (cKota >= 0 ? cleanStr(r[cKota]) : '') : lastKota;
+    const rawProv = cellOutlet ? (cProv >= 0 ? cleanStr(r[cProv]) : '') : lastProv;
+    const rawSales = cellOutlet ? (cSales >= 0 ? cleanStr(r[cSales]) : '') : lastSales;
+    const rawFaktur = cellOutlet ? (cFaktur >= 0 ? cleanStr(r[cFaktur]) : '') : lastFaktur;
+
+    out.push({
+      id: `${sheetPdu}-${sName.replace(/\W+/g, '').slice(0, 8)}-${finalYear}-${finalMonth.bulanNo}-${i}`,
+      pduId: sheetPdu,
+      bulanNo: finalMonth.bulanNo,
+      bulan: finalMonth.bulan,
+      tahun: finalYear,
+      tanggal: dateIso,
+      noFaktur: rawFaktur,
+      idOutlet: idCust,
+      namaOutletAsli: rawOutlet,
+      namaOutletStandar: stdOutlet,
+      tipeOutlet: classifyOutletType(rawOutlet),
+      kota: rawKota ? normalizeCity(rawKota) : 'TIDAK TERCATAT',
+      provinsi: rawProv ? normalizeProvince(rawProv, sheetPdu) : PDU_MAP[sheetPdu].provinces[0],
+      sales: rawSales ? rawSales.toUpperCase() : 'TIDAK TERCATAT',
+      kodeProduk: prodCode,
+      satuanAsli: rawUnit,
+      qtyAsli,
+      konversiPcs: factor,
+      qtyPcs,
+      karton: Number((qtyPcs / isiKarton).toFixed(2)),
+      isRepeat: false,
+    });
+  }
+  return out;
+}
+
+async function parseSingleSheet(
+  sName: string,
+  ws: XLSX.WorkSheet,
+  ctx: SheetDetectionContext
+): Promise<SingleSheetParseOutput> {
+  // Yield once per sheet so multi-sheet workbooks process concurrently without starving the main thread
+  await Promise.resolve();
+
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+  const sheetPduHint = detectPduFromCell(sName) || undefined;
+  const effectivePdu = sheetPduHint || ctx.defaultPdu;
+  const unknownProducts = new Set<string>();
+  const unknownUnits = new Set<string>();
+  const warnings: string[] = [];
+
+  const { kind, note } = detectSheetKind(sName, rows, ctx);
+
+  if (kind === 'skipped') {
+    if (note === 'Di luar 5 PDU aktif') {
+      warnings.push(`Sheet "${sName}" dilewati (di luar 5 PDU aktif)`);
+    }
+    return {
+      summary: { sheetName: sName, kind, rowsParsed: 0, pduHint: sheetPduHint, note },
+      transactions: [],
+      stock: [],
+      sellingIn: [],
+      resmiOutlets: [],
+      masterProductUnits: [],
+      unknownProducts: [],
+      unknownUnits: [],
+      warnings,
+    };
+  }
+
+  if (kind === 'master-satuan') {
+    const masterProductUnits = parseMasterSatuanSheet(rows, effectivePdu, ctx.aliases);
+    return {
+      summary: {
+        sheetName: sName,
+        kind,
+        rowsParsed: masterProductUnits.length,
+        pduHint: sheetPduHint,
+      },
+      transactions: [],
+      stock: [],
+      sellingIn: [],
+      resmiOutlets: [],
+      masterProductUnits,
+      unknownProducts: [],
+      unknownUnits: [],
+      warnings,
+    };
+  }
+
+  if (kind === 'master-resmi') {
+    const resmiOutlets = parseMasterResmiSheet(sName, rows, ctx);
+    return {
+      summary: {
+        sheetName: sName,
+        kind,
+        rowsParsed: resmiOutlets.length,
+        pduHint: sheetPduHint,
+      },
+      transactions: [],
+      stock: [],
+      sellingIn: [],
+      resmiOutlets,
+      masterProductUnits: [],
+      unknownProducts: [],
+      unknownUnits: [],
+      warnings,
+    };
+  }
+
+  if (kind === 'selling-in') {
+    const sellingIn = parseSellingInSheet(sName, ws, rows, ctx, unknownProducts, warnings);
+    return {
+      summary: {
+        sheetName: sName,
+        kind,
+        rowsParsed: sellingIn.length,
+        pduHint: sheetPduHint,
+      },
+      transactions: [],
+      stock: [],
+      sellingIn,
+      resmiOutlets: [],
+      masterProductUnits: [],
+      unknownProducts: Array.from(unknownProducts),
+      unknownUnits: [],
+      warnings,
+    };
+  }
+
+  if (kind === 'stock') {
+    const sheetYear = detectYearFromText(sName, ctx.defaultYear);
+    const stock = parseStackedStockSheet(
+      rows,
+      effectivePdu,
+      sheetYear,
+      ctx.overrides,
+      ctx.aliases,
+      unknownProducts,
+      unknownUnits,
+      ctx.masterUnits
+    );
+    return {
+      summary: {
+        sheetName: sName,
+        kind,
+        rowsParsed: stock.length,
+        pduHint: sheetPduHint,
+      },
+      transactions: [],
+      stock,
+      sellingIn: [],
+      resmiOutlets: [],
+      masterProductUnits: [],
+      unknownProducts: Array.from(unknownProducts),
+      unknownUnits: Array.from(unknownUnits),
+      warnings,
+    };
+  }
+
+  const transactions = parseSellingOutSheet(sName, rows, effectivePdu, ctx, unknownProducts);
+  return {
+    summary: {
+      sheetName: sName,
+      kind: 'selling-out',
+      rowsParsed: transactions.length,
+      pduHint: sheetPduHint,
+    },
+    transactions,
+    stock: [],
+    sellingIn: [],
+    resmiOutlets: [],
+    masterProductUnits: [],
+    unknownProducts: Array.from(unknownProducts),
+    unknownUnits: [],
+    warnings,
+  };
+}
+
 export async function parseExcelFile(
   file: File,
   forcedPdu: PduId | null,
@@ -523,9 +1510,9 @@ export async function parseExcelFile(
   const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
   const sheetNames = wb.SheetNames;
 
-  // Build sample text for auto-detection
+  // Build sample text for file-level fallback hints (individual sheets still auto-detect independently)
   const sampleParts: string[] = [];
-  for (const sName of sheetNames.slice(0, 4)) {
+  for (const sName of sheetNames.slice(0, 6)) {
     const ws = wb.Sheets[sName];
     const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1 }).slice(0, 18);
     sampleParts.push(rows.flat().slice(0, 60).map(cleanStr).join(' '));
@@ -535,10 +1522,10 @@ export async function parseExcelFile(
   const upperName = file.name.toUpperCase();
   const defaultYear = detectYearFromText(`${file.name} ${sheetNames.join(' ')} ${sampleText}`, 2026);
 
-  // Detect file kind (respect explicit forcedKind when chosen)
-  let fileKind: UploadParseResult['fileKind'] = 'pdu-sales-stock';
+  // Determine file-level hint (used as tie-breaker only when an individual sheet is ambiguous)
+  let fileKindHint: UploadParseResult['fileKind'] = 'pdu-sales-stock';
   if (forcedKind !== 'auto') {
-    fileKind = forcedKind;
+    fileKindHint = forcedKind;
   } else if (
     upperName.includes('SATUAN') ||
     upperName.includes('KONVERSI') ||
@@ -546,9 +1533,10 @@ export async function parseExcelFile(
     upperName.includes('MASTER_PRODUK') ||
     (upperSample.includes('ISI KARTON') && upperSample.includes('SATUAN'))
   ) {
-    fileKind = 'master-satuan';
+    fileKindHint = 'master-satuan';
   } else if (
-    upperName.includes('SELLING') ||
+    upperName.includes('SELLING-IN') ||
+    upperName.includes('SELLING IN') ||
     upperName.includes('SELL-IN') ||
     upperName.includes('SELLIN') ||
     upperName.includes('SI_') ||
@@ -562,9 +1550,11 @@ export async function parseExcelFile(
     upperSample.includes('SELLING IN') ||
     upperSample.includes('SELLING-IN') ||
     upperSample.includes('PENGAMBILAN PDU') ||
-    (upperSample.includes('DPP') && upperSample.includes('NETTO'))
+    (upperSample.includes('DPP') && upperSample.includes('NETTO')) ||
+    (upperSample.includes('LIST PENJUALAN') && upperSample.includes('DETAIL BARANG')) ||
+    (upperSample.includes('DETAIL BARANG') && upperSample.includes('HARGA') && (upperSample.includes('DSC') || upperSample.includes('TOTAL')))
   ) {
-    fileKind = 'selling-in';
+    fileKindHint = 'selling-in';
   } else if (
     upperName.includes('RESMI') ||
     upperName.includes('MASTER OUTLET') ||
@@ -572,378 +1562,77 @@ export async function parseExcelFile(
     upperSample.includes('DAFTAR OUTLET RESMI') ||
     upperSample.includes('MASTER OUTLET RESMI')
   ) {
-    fileKind = 'master-resmi';
+    fileKindHint = 'master-resmi';
   }
 
   const autoMatchedPdu = detectPduFromFile(file.name, sheetNames, sampleText);
   const pduAutoMatched = Boolean(forcedPdu || autoMatchedPdu);
   const detectedPdu = forcedPdu || autoMatchedPdu || 'bina-mitra';
+
+  const ctx: SheetDetectionContext = {
+    fileName: file.name,
+    upperFileName: upperName,
+    fileKindHint,
+    forcedKind,
+    forcedPdu,
+    autoMatchedPdu,
+    defaultPdu: detectedPdu,
+    defaultYear,
+    overrides,
+    aliases,
+    masterUnits,
+  };
+
+  // Parse ALL sheets concurrently in parallel with isolated per-sheet state
+  const sheetOutputs = await Promise.all(
+    sheetNames.map((sName) => parseSingleSheet(sName, wb.Sheets[sName], ctx))
+  );
+
+  // Merge all sheet outputs deterministically in workbook tab order
   const transactions: StandardTransaction[] = [];
   const stock: StockRecord[] = [];
   const sellingIn: SellingInMonthly[] = [];
   const resmiOutlets: MasterOutletEntry[] = [];
   const masterProductUnits: MasterProductUnitEntry[] = [];
+  const sheetSummaries: SheetParseSummary[] = [];
   const unknownProducts = new Set<string>();
   const unknownUnits = new Set<string>();
-  const warnings: string[] = [];
+  const warningSet = new Set<string>();
 
-  for (const sName of sheetNames) {
-    const ws = wb.Sheets[sName];
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
-    if (rows.length < 2) continue;
+  for (const res of sheetOutputs) {
+    sheetSummaries.push(res.summary);
+    if (res.transactions.length > 0) transactions.push(...res.transactions);
+    if (res.stock.length > 0) stock.push(...res.stock);
+    if (res.sellingIn.length > 0) sellingIn.push(...res.sellingIn);
+    if (res.resmiOutlets.length > 0) resmiOutlets.push(...res.resmiOutlets);
+    if (res.masterProductUnits.length > 0) masterProductUnits.push(...res.masterProductUnits);
+    for (const p of res.unknownProducts) unknownProducts.add(p);
+    for (const u of res.unknownUnits) unknownUnits.add(u);
+    for (const w of res.warnings) warningSet.add(w);
+  }
 
-    const upperSheet = sName.toUpperCase();
+  const warnings = Array.from(warningSet);
 
-    if (fileKind === 'master-satuan') {
-      const hIdx = rows.slice(0, 20).findIndex((r) => {
-        const j = r.map(cleanStr).join(' ').toLowerCase();
-        return (
-          (j.includes('kode') || j.includes('produk') || j.includes('nama')) &&
-          (j.includes('karton') || j.includes('isi') || j.includes('satuan') || j.includes('konversi'))
-        );
-      });
-      if (hIdx >= 0) {
-        const headers = rows[hIdx].map(cleanStr);
-        const cKode = findHeaderCol(headers, ['kode produk', 'kode sku', 'kode', 'sku']);
-        const cNama = findHeaderCol(headers, ['nama produk', 'nama barang', 'produk', 'nama']);
-        const cIsi = findHeaderCol(headers, ['isi per karton', 'isi/karton', 'isi karton', 'pcs/ktn', 'karton', 'isi']);
-        const cSat1 = findHeaderCol(headers, ['satuan 1', 'satuan terkecil', 'satuan dasar', 'satuan1', 'satuan']);
-        const cSat2 = findHeaderCol(headers, ['satuan 2', 'satuan tengah', 'satuan2', 'box/pack']);
-        const cFac2 = findHeaderCol(headers, ['konversi satuan 2', 'faktor satuan 2', 'isi satuan 2', 'faktor', 'konversi']);
-        const cKat = findHeaderCol(headers, ['kategori produk', 'kategori', 'seri', 'grup']);
-        for (let i = hIdx + 1; i < rows.length; i++) {
-          const r = rows[i];
-          const rawKode = cKode >= 0 ? cleanStr(r[cKode]) : '';
-          const rawNama = cNama >= 0 ? cleanStr(r[cNama]) : '';
-          if (!rawKode && !rawNama) continue;
-          const matchedCode = matchProductCode(rawNama, rawKode, aliases, detectedPdu) || rawKode.toUpperCase();
-          if (!matchedCode || matchedCode.includes('TOTAL')) continue;
-          const isiVal = cIsi >= 0 ? toNumber(r[cIsi]) : getIsiKarton(matchedCode);
-          if (isiVal <= 0) continue;
-          const fac2 = cFac2 >= 0 ? toNumber(r[cFac2]) : 1;
-          masterProductUnits.push({
-            kodeProduk: matchedCode,
-            namaProduk: rawNama || PRODUCT_MAP[matchedCode]?.nama || matchedCode,
-            isiKarton: Math.round(isiVal),
-            satuan1: (cSat1 >= 0 ? cleanStr(r[cSat1]) : '') || PRODUCT_MAP[matchedCode]?.satuan1 || 'PCS',
-            satuan2: (cSat2 >= 0 ? cleanStr(r[cSat2]) : '') || PRODUCT_MAP[matchedCode]?.satuan2 || '',
-            satuan2Factor: fac2 > 0 ? fac2 : PRODUCT_MAP[matchedCode]?.satuan2Factor || 1,
-            kategori: cKat >= 0 ? cleanStr(r[cKat]) : undefined,
-          });
-        }
-      }
-      continue;
-    }
-
-    if (fileKind === 'master-resmi') {
-      const hIdx = rows.slice(0, 25).findIndex((r) => {
-        const j = r.map(cleanStr).join(' ').toLowerCase();
-        return j.includes('outlet') || j.includes('customer') || j.includes('apotek') || j.includes('pelanggan') || j.includes('toko');
-      });
-      if (hIdx >= 0) {
-        const headers = rows[hIdx].map(cleanStr);
-        const cPdu = findHeaderCol(headers, ['distributor', 'nama pdu', 'pdu', 'cabang pdu']);
-        const cKode = findHeaderCol(headers, ['kode outlet', 'id outlet', 'kode customer', 'kode']);
-        const cNama = findHeaderCol(headers, ['nama outlet resmi', 'nama outlet', 'nama customer', 'nama apotek', 'outlet', 'pelanggan', 'nama']);
-        const cKota = findHeaderCol(headers, ['kota/kabupaten', 'kota/kab', 'kota', 'kabupaten', 'kab', 'area']);
-        const cProv = findHeaderCol(headers, ['provinsi', 'prov']);
-        const cKanal = findHeaderCol(headers, ['kanal', 'tipe outlet', 'tipe', 'channel', 'jenis']);
-        const sheetPduHint = detectPduFromCell(sName);
-        for (let i = hIdx + 1; i < rows.length; i++) {
-          const r = rows[i];
-          const nama = cNama >= 0 ? cleanStr(r[cNama]) : '';
-          if (!nama || nama.toUpperCase().startsWith('TOTAL')) continue;
-          const rowPdu =
-            (cPdu >= 0 ? detectPduFromCell(cleanStr(r[cPdu])) : null) ||
-            sheetPduHint ||
-            (forcedPdu ? forcedPdu : autoMatchedPdu || 'all');
-          const resolvedProvPdu = rowPdu === 'all' ? detectedPdu : rowPdu;
-          resmiOutlets.push({
-            pduId: rowPdu,
-            kodeOutlet: cKode >= 0 ? cleanStr(r[cKode]) : undefined,
-            nama,
-            kota: cKota >= 0 ? normalizeCity(cleanStr(r[cKota])) : 'TIDAK TERCATAT',
-            provinsi: cProv >= 0 ? normalizeProvince(cleanStr(r[cProv]), resolvedProvPdu) : PDU_MAP[resolvedProvPdu].provinces[0],
-            kanal: cKanal >= 0 ? cleanStr(r[cKanal]) : undefined,
-          });
-        }
-      }
-      continue;
-    }
-
-    if (fileKind === 'selling-in') {
-      const scanLimit = Math.min(25, rows.length);
-      let hIdx = -1;
-      for (let rIdx = 0; rIdx < scanLimit; rIdx++) {
-        const j = rows[rIdx].map(cleanStr).join(' ').toLowerCase();
-        const hasProd =
-          j.includes('produk') ||
-          j.includes('barang') ||
-          j.includes('item') ||
-          j.includes('sku') ||
-          j.includes('deskripsi') ||
-          j.includes('grup');
-        const hasMeasure =
-          j.includes('qty') ||
-          j.includes('jumlah') ||
-          j.includes('karton') ||
-          j.includes('ktn') ||
-          j.includes('banyak') ||
-          j.includes('kuantitas') ||
-          j.includes('dpp') ||
-          j.includes('netto') ||
-          j.includes('subtotal') ||
-          j.includes('faktur');
-        if (hasProd && hasMeasure) {
-          hIdx = rIdx;
-          break;
-        }
-      }
-      if (hIdx >= 0) {
-        const headers = rows[hIdx].map(cleanStr);
-        const cPdu = findHeaderCol(headers, ['distributor', 'nama pdu', 'pdu', 'nama customer', 'customer', 'pelanggan', 'kepada']);
-        const cDate = findHeaderCol(headers, ['tanggal faktur', 'tgl faktur', 'tanggal', 'tgl', 'date']);
-        const cBulan = findHeaderCol(headers, ['bulan', 'periode', 'month']);
-        const cProd = findHeaderCol(headers, ['grup produk', 'nama produk', 'nama barang', 'produk', 'barang', 'item', 'deskripsi']);
-        const cCode = findHeaderCol(headers, ['kode produk', 'kode barang', 'kode sku', 'sku', 'kode']);
-        const cSat = findHeaderCol(headers, ['satuan', 'unit', 'uom', 'sat']);
-        const cQty = findHeaderCol(headers, ['qty (pcs)', 'qty pcs', 'total qty', 'kuantitas', 'banyaknya', 'jumlah', 'qty', 'jml']);
-        const cKtn = findHeaderCol(headers, ['qty (karton)', 'total karton', 'jumlah karton', 'karton', 'ktn']);
-        const cDpp = findHeaderCol(headers, ['dpp', 'subtotal', 'sub total', 'nilai dpp', 'jumlah harga']);
-        const cPpn = findHeaderCol(headers, ['ppn']);
-        const cNetto = findHeaderCol(headers, ['total netto', 'nilai netto', 'netto', 'grand total', 'total tagihan', 'total']);
-        const sheetPduHint = detectPduFromCell(sName);
-        for (let i = hIdx + 1; i < rows.length; i++) {
-          const r = rows[i];
-          const rawProd = cProd >= 0 ? cleanStr(r[cProd]) : '';
-          const rawCode = cCode >= 0 ? cleanStr(r[cCode]) : '';
-          if (rawProd.toUpperCase().startsWith('TOTAL') || rawProd.toUpperCase().startsWith('GRAND TOTAL')) continue;
-          const rowPdu =
-            (cPdu >= 0 ? detectPduFromCell(cleanStr(r[cPdu])) : null) ||
-            sheetPduHint ||
-            detectedPdu;
-          const prodCode = matchProductCode(rawProd, rawCode, aliases, rowPdu);
-          if (!prodCode) {
-            if (rawProd && !rawProd.toUpperCase().includes('PRODUK')) {
-              unknownProducts.add(rawProd);
-            }
-            continue;
-          }
-          const dateIso = cDate >= 0 ? excelSerialToIso(r[cDate]) : '';
-          const dateMonth = dateIso
-            ? normalizeMonth(MONTH_SHORT[parseInt(dateIso.slice(5, 7), 10)] || '')
-            : null;
-          const dateYear = dateIso ? parseInt(dateIso.slice(0, 4), 10) : 0;
-          const bulanRaw = cBulan >= 0 ? cleanStr(r[cBulan]) : '';
-          const m =
-            (bulanRaw ? normalizeMonth(bulanRaw) : null) ||
-            dateMonth ||
-            normalizeMonth(sName) ||
-            normalizeMonth(file.name) ||
-            { bulanNo: 11, bulan: 'NOVEMBER' };
-          const siYear =
-            (dateYear >= 2020 && dateYear <= 2035 ? dateYear : 0) ||
-            detectYearFromText(`${bulanRaw} ${sName} ${file.name}`, defaultYear);
-
-          const isi = getIsiKarton(prodCode, masterUnits);
-          const rawUnit = cSat >= 0 ? cleanStr(r[cSat]).toUpperCase() : '';
-          const rawQty = cQty >= 0 ? toNumber(r[cQty]) : 0;
-          const rawKtn = cKtn >= 0 ? toNumber(r[cKtn]) : 0;
-          let qtyPcs = 0;
-          let karton = 0;
-          if (rawKtn > 0 && rawQty > 0) {
-            // Both provided: trust rawKtn as karton, check if rawQty is pcs or karton
-            karton = rawKtn;
-            qtyPcs = rawUnit && rawUnit !== 'PCS' && rawUnit !== 'BTL' && rawUnit !== 'POT' && rawUnit !== 'PAK' && rawUnit !== 'PACK'
-              ? rawQty * resolveUnitFactor(rowPdu, prodCode, rawUnit, rawProd, overrides, masterUnits)
-              : rawQty;
-          } else if (rawKtn > 0) {
-            karton = rawKtn;
-            qtyPcs = Math.round(rawKtn * isi);
-          } else if (rawQty > 0) {
-            const factor = rawUnit
-              ? resolveUnitFactor(rowPdu, prodCode, rawUnit, rawProd, overrides, masterUnits)
-              : 1;
-            qtyPcs = rawQty * factor;
-            karton = qtyPcs / isi;
-          }
-          const rawDpp = cDpp >= 0 ? toNumber(r[cDpp]) : 0;
-          const rawNetto = cNetto >= 0 ? toNumber(r[cNetto]) : 0;
-          const rawPpn = cPpn >= 0 ? toNumber(r[cPpn]) : 0;
-          const dpp = rawDpp > 0 ? rawDpp : rawNetto > 0 ? Math.round(rawNetto / 1.11) : 0;
-          const ppn = rawPpn > 0 ? rawPpn : dpp > 0 ? Math.round(dpp * 0.11) : 0;
-          const netto = rawNetto > 0 ? rawNetto : dpp + ppn;
-
-          if (qtyPcs <= 0 && karton <= 0 && netto <= 0) continue;
-          sellingIn.push({
-            pduId: rowPdu,
-            tahun: siYear,
-            bulanNo: m.bulanNo,
-            bulan: m.bulan,
-            kodeProduk: prodCode,
-            qtyPcs: Math.round(qtyPcs),
-            karton: Number(karton.toFixed(2)),
-            dpp,
-            ppn,
-            netto,
-          });
-        }
-      }
-      continue;
-    }
-
-    // Stock sheets (multi-block vertical layouts)
-    if (upperSheet.includes('STOK') || upperSheet.includes('STOCK')) {
-      const sheetYear = detectYearFromText(sName, defaultYear);
-      const parsedStock = parseStackedStockSheet(
-        rows,
-        detectedPdu,
-        sheetYear,
-        overrides,
-        aliases,
-        unknownProducts,
-        unknownUnits,
-        masterUnits
-      );
-      stock.push(...parsedStock);
-      continue;
-    }
-
-    // Skip summary/dashboard sheets if user uploads an already processed workbook
-    if (
-      upperSheet.includes('DASHBOARD') ||
-      upperSheet.includes('REKAP') ||
-      upperSheet.includes('AVAILABILITY') ||
-      upperSheet.includes('DORMANT') ||
-      upperSheet.includes('REPEAT') ||
-      upperSheet.includes('NEWOUTLET')
-    ) {
-      continue;
-    }
-
-    // Monthly sales transaction sheet (scan up to 20 rows so title banners never hide headers)
-    const sheetMonth = normalizeMonth(sName);
-    let headerRowIdx = -1;
-    for (let i = 0; i < Math.min(20, rows.length); i++) {
-      const line = rows[i].map(cleanStr).join(' ').toLowerCase();
-      const hasOutlet =
-        line.includes('outlet') ||
-        line.includes('customer') ||
-        line.includes('apotek') ||
-        line.includes('pelanggan') ||
-        line.includes('toko') ||
-        line.includes('langganan');
-      const hasProduct =
-        line.includes('barang') ||
-        line.includes('produk') ||
-        line.includes('stock') ||
-        line.includes('item') ||
-        line.includes('sku') ||
-        line.includes('deskripsi') ||
-        line.includes('brg');
-      if (hasOutlet && hasProduct) {
-        headerRowIdx = i;
-        break;
-      }
-    }
-    if (headerRowIdx < 0) continue;
-
-    const headers = rows[headerRowIdx].map(cleanStr);
-    const cDate = findHeaderCol(headers, ['tanggal faktur', 'tgl faktur', 'tanggal', 'tgl', 'date']);
-    const cBulan = findHeaderCol(headers, ['bulan', 'periode', 'month']);
-    const cFaktur = findHeaderCol(headers, ['no faktur', 'nofaktur', 'nojnl', 'notransaksi', 'noacuan', 'no bukti', 'invoice']);
-    const cIdCust = findHeaderCol(headers, ['kodecustomer', 'kodecust', 'kode customer', 'id_cust', 'id outlet', 'kode outlet']);
-    const cOutlet = findHeaderCol(headers, ['nama customer', 'nama outlet', 'nama apotek', 'nama pelanggan', 'customer', 'outlet', 'pelanggan', 'toko']);
-    const cSales = findHeaderCol(headers, ['nama sales', 'salesman', 'sales', 'kodesal']);
-    const cKota = findHeaderCol(headers, ['kota/kabupaten', 'kota/kabup', 'kota/kab', 'kota', 'kabupaten', 'area']);
-    const cProv = findHeaderCol(headers, ['provinsi', 'prov']);
-    const cCode = findHeaderCol(headers, ['kodebarang', 'kode barang', 'kode produk', 'kode brg', 'sku']);
-    const cProd = findHeaderCol(headers, ['nama barang', 'nama stock', 'namabarang', 'nama produk', 'nama item', 'deskripsi', 'produk', 'item']);
-    const cSatuan = findHeaderCol(headers, ['satuan', 'unit', 'uom', 'sat']);
-    const cQty = findHeaderCol(headers, ['jumlah', 'qty', 'quantity', 'kuantitas', 'banyaknya', 'jml', 'vol', 'volume']);
-
-    // Check Bouty quirk: column labeled "Satuan" contains numeric quantities!
-    let boutySatuanIsQty = false;
-    if (cQty < 0 && cSatuan >= 0) {
-      let numCount = 0;
-      const sampleEnd = Math.min(rows.length, headerRowIdx + 12);
-      for (let i = headerRowIdx + 1; i < sampleEnd; i++) {
-        if (toNumber(rows[i][cSatuan]) > 0) numCount++;
-      }
-      if (numCount >= 3) boutySatuanIsQty = true;
-    }
-
-    for (let i = headerRowIdx + 1; i < rows.length; i++) {
-      const r = rows[i];
-      const rawOutlet = cOutlet >= 0 ? cleanStr(r[cOutlet]) : '';
-      const rawProd = cProd >= 0 ? cleanStr(r[cProd]) : '';
-      const rawCode = cCode >= 0 ? cleanStr(r[cCode]) : '';
-      if (!rawOutlet && !rawProd) continue;
-
-      const prodCode = matchProductCode(rawProd, rawCode, aliases, detectedPdu);
-      if (!prodCode) {
-        if (rawProd && !rawProd.toUpperCase().includes('TOTAL')) {
-          unknownProducts.add(rawProd);
-        }
-        continue;
-      }
-
-      const qtyCol = cQty >= 0 ? cQty : boutySatuanIsQty ? cSatuan : -1;
-      const qtyAsli = qtyCol >= 0 ? toNumber(r[qtyCol]) : 0;
-      if (qtyAsli <= 0) continue;
-
-      const rawUnit = boutySatuanIsQty ? 'BOX' : cSatuan >= 0 ? cleanStr(r[cSatuan]).toUpperCase() || 'PCS' : 'PCS';
-      const factor = resolveUnitFactor(detectedPdu, prodCode, rawUnit, rawProd, overrides, masterUnits);
-      const qtyPcs = qtyAsli * factor;
-      const isiKarton = getIsiKarton(prodCode, masterUnits);
-
-      const dateIso = cDate >= 0 ? excelSerialToIso(r[cDate]) : '';
-      const dateYear = dateIso ? parseInt(dateIso.slice(0, 4), 10) : 0;
-      const dateMonth = dateIso
-        ? normalizeMonth(MONTH_SHORT[parseInt(dateIso.slice(5, 7), 10)] || '')
-        : null;
-      const cellMonthStr = cBulan >= 0 ? cleanStr(r[cBulan]) : '';
-      const cellMonth = cellMonthStr ? normalizeMonth(cellMonthStr) : null;
-      const finalMonth =
-        cellMonth ||
-        dateMonth ||
-        sheetMonth ||
-        { bulanNo: 11, bulan: 'NOVEMBER' };
-      const finalYear =
-        (dateYear >= 2020 && dateYear <= 2035 ? dateYear : 0) ||
-        detectYearFromText(`${cellMonthStr} ${sName}`, defaultYear);
-
-      const stdOutlet = rawOutlet.toUpperCase().replace(/\s+/g, ' ').trim();
-      const idCust = cIdCust >= 0 && cleanStr(r[cIdCust]) ? cleanStr(r[cIdCust]) : `${detectedPdu.slice(0, 2).toUpperCase()}-${stdOutlet.slice(0, 12)}`;
-
-      transactions.push({
-        id: `${detectedPdu}-${finalYear}-${finalMonth.bulanNo}-${i}`,
-        pduId: detectedPdu,
-        bulanNo: finalMonth.bulanNo,
-        bulan: finalMonth.bulan,
-        tahun: finalYear,
-        tanggal: dateIso,
-        noFaktur: cFaktur >= 0 ? cleanStr(r[cFaktur]) : '',
-        idOutlet: idCust,
-        namaOutletAsli: rawOutlet,
-        namaOutletStandar: stdOutlet,
-        tipeOutlet: classifyOutletType(rawOutlet),
-        kota: cKota >= 0 ? normalizeCity(cleanStr(r[cKota])) : 'TIDAK TERCATAT',
-        provinsi: cProv >= 0 ? normalizeProvince(cleanStr(r[cProv]), detectedPdu) : PDU_MAP[detectedPdu].provinces[0],
-        sales: cSales >= 0 && cleanStr(r[cSales]) ? cleanStr(r[cSales]).toUpperCase() : 'TIDAK TERCATAT',
-        kodeProduk: prodCode,
-        satuanAsli: rawUnit,
-        qtyAsli,
-        konversiPcs: factor,
-        qtyPcs,
-        karton: Number((qtyPcs / isiKarton).toFixed(2)),
-        isRepeat: false,
-      });
+  // Derive final effective fileKind from what was actually parsed across all sheets
+  let fileKind: UploadParseResult['fileKind'] = fileKindHint;
+  if (forcedKind === 'auto') {
+    if (transactions.length > 0 || stock.length > 0) {
+      fileKind = 'pdu-sales-stock';
+    } else if (sellingIn.length > 0) {
+      fileKind = 'selling-in';
+    } else if (resmiOutlets.length > 0) {
+      fileKind = 'master-resmi';
+    } else if (masterProductUnits.length > 0) {
+      fileKind = 'master-satuan';
     }
   }
 
   const siPdus = new Set(sellingIn.map((s) => s.pduId));
-  const multiPduSellingIn = fileKind === 'selling-in' && siPdus.size > 1;
+  const txPdus = new Set(transactions.map((t) => t.pduId));
+  const stockPdus = new Set(stock.map((s) => s.pduId));
+  const multiPduSellingIn = siPdus.size > 1;
+  const multiPduTransactions = txPdus.size > 1;
+  const multiPduStock = stockPdus.size > 1;
 
   // Build deduplicated list of detected (tahun, bulanNo) periods for preview & overwrite checks
   const periodMap = new Map<string, DetectedPeriodItem>();
@@ -986,7 +1675,8 @@ export async function parseExcelFile(
     (a, b) => a.tahun * 100 + a.bulanNo - (b.tahun * 100 + b.bulanNo)
   );
 
-  if (!pduAutoMatched && fileKind !== 'master-satuan' && fileKind !== 'master-resmi' && !multiPduSellingIn) {
+  const hasAnyMultiPdu = multiPduSellingIn || multiPduTransactions || multiPduStock;
+  if (!pduAutoMatched && fileKind !== 'master-satuan' && fileKind !== 'master-resmi' && !hasAnyMultiPdu) {
     warnings.push('Nama distributor tidak terdeteksi otomatis — mohon cek pilihan PDU pada kartu pratinjau.');
   }
   if (unknownProducts.size > 0) {
@@ -1005,9 +1695,10 @@ export async function parseExcelFile(
   return {
     fileName: file.name,
     detectedPdu,
-    pduAutoMatched: pduAutoMatched || multiPduSellingIn,
+    pduAutoMatched: pduAutoMatched || hasAnyMultiPdu,
     fileKind,
     sheetsFound: sheetNames,
+    sheetSummaries,
     salesRowsParsed: transactions.length,
     stockRowsParsed: stock.length,
     detectedPeriods,
@@ -1020,6 +1711,8 @@ export async function parseExcelFile(
     resmiOutlets,
     masterProductUnits,
     multiPduSellingIn,
+    multiPduTransactions,
+    multiPduStock,
   };
 }
 

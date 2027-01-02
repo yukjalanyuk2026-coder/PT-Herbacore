@@ -706,7 +706,7 @@ export function Funnel3DStage({ steps, unitText = 'outlet' }: Funnel3DStageProps
                   {step.label}
                 </p>
                 <p className="text-[11px] text-ink-muted font-num">
-                  {fmtPct(step.pct, 1)} dari populasi
+                  {fmtPct(step.pct, 1)} dari total
                 </p>
               </div>
 
@@ -797,7 +797,7 @@ export function Funnel3DStage({ steps, unitText = 'outlet' }: Funnel3DStageProps
                 {activeStep.insight ||
                   (prevStep
                     ? `Dari ${fmtInt(prevStep.value)} ${unitText} di tahap ${prevStep.label}, sebanyak ${fmtInt(activeStep.value)} berhasil melaju ke tahap ini.`
-                    : `Merupakan populasi acuan awal (${fmtInt(activeStep.value)} ${unitText}) untuk menghitung penetrasi distribusi.`)}
+                    : `Merupakan jumlah acuan awal (${fmtInt(activeStep.value)} ${unitText}) untuk menghitung persentase jangkauan.`)}
               </p>
             </div>
             {selectedIdx !== null && (
@@ -812,7 +812,7 @@ export function Funnel3DStage({ steps, unitText = 'outlet' }: Funnel3DStageProps
           </div>
         ) : (
           <p className="text-xs text-accent-text font-medium text-center">
-            Klik salah satu lapisan funnel 3D di atas untuk melihat angka konversi dan peluang peningkatan
+            Klik salah satu lapisan di atas untuk melihat angka dan peluang tambahan
           </p>
         )}
       </div>

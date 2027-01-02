@@ -38,7 +38,7 @@ export default function IntroBumper({ onFinish }: IntroBumperProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Pembuka PT Herbacore Regional Pulse"
+      aria-label="Pembuka Dashboard PT Herbacore"
       className={`fixed inset-0 z-[100] bg-[#03030B] text-white overflow-hidden select-none transition-all duration-500 ${
         exiting ? 'opacity-0 scale-[1.035] pointer-events-none' : 'opacity-100 scale-100'
       }`}
@@ -134,7 +134,7 @@ export default function IntroBumper({ onFinish }: IntroBumperProps) {
             className="bumper-fade-up mt-6 text-xs sm:text-sm font-medium tracking-[0.28em] text-indigo-100/85 uppercase"
             style={{ animationDelay: '1140ms' }}
           >
-            Regional Pulse · Executive Analytics
+            Ringkasan Distribusi &amp; Penjualan
           </p>
 
           <button

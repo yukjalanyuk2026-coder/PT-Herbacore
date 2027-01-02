@@ -14,8 +14,6 @@ import {
   Activity,
   Repeat,
   AlertCircle,
-  Box,
-  BarChart3,
   Clock,
 } from 'lucide-react';
 import { CombinedViewMetrics } from '../lib/analytics';
@@ -30,18 +28,24 @@ import {
 import { Donut3DChart, Donut3DSlice } from './Chart3DVisuals';
 import InteractiveColumn3D, { Column3DDatum } from './InteractiveColumn3D';
 import GlossyFunnel3D, { GlossyFunnelStep } from './GlossyFunnel3D';
+import FollowUpControl from './FollowUpControl';
 
 interface OutletViewProps {
   metrics: CombinedViewMetrics;
   unit: DisplayUnit;
   onOpenUpload: (pduId?: PduId) => void;
+  presentationMode?: boolean;
 }
 
-export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewProps) {
+export default function OutletView({
+  metrics,
+  unit,
+  onOpenUpload,
+  presentationMode = false,
+}: OutletViewProps) {
   const [dormantFilter, setDormantFilter] = useState<'all' | 'TINGGI' | 'SEDANG' | 'RENDAH'>('all');
   const [tierFilter, setTierFilter] = useState<'all' | OutletActivityTier>('all');
   const [dormantPolicy, setDormantPolicy] = useState<DormantPolicy>(() => loadDormantPolicy());
-  const [acqView, setAcqView] = useState<'3d' | '2d'>('3d');
   const [selectedChannel, setSelectedChannel] = useState<Donut3DSlice | null>(null);
   const suffix = unitSuffix(unit);
 
@@ -91,7 +95,7 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
           Belum ada data outlet untuk filter ini
         </h2>
         <p className="text-sm text-ink-muted mt-1 max-w-md mx-auto">
-          Upload file transaksi Excel PDU untuk melihat funnel akuisisi, outlet aktif (OA), daftar prioritas dormant, dan pola repeat order.
+          Upload file Excel penjualan distributor untuk melihat perkembangan toko baru, toko aktif, daftar toko lama tak order, dan kebiasaan beli ulang.
         </p>
         <button
           type="button"
@@ -124,11 +128,11 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
       id: 'resmi',
       order: '01',
       shortLabel: 'Resmi',
-      title: 'Populasi Outlet Resmi',
+      title: 'Total Toko Terdaftar',
       description:
         metrics.outletResmi > 0
-          ? `${fmtInt(metrics.outletResmi)} database outlet terdaftar sebagai acuan wilayah`
-          : 'Acuan otomatis dari seluruh outlet yang pernah bertransaksi',
+          ? `${fmtInt(metrics.outletResmi)} daftar toko resmi sebagai acuan wilayah`
+          : 'Acuan otomatis dari seluruh toko yang pernah belanja',
       value: basePop,
       pct: 100,
       barPct: 100,
@@ -222,9 +226,9 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
     {
       id: 'dormant',
       order: '05',
-      shortLabel: 'Dormant',
-      title: 'Target Reaktivasi Dormant',
-      description: `${activePolicyOpt.label} (${activePolicyOpt.shortRule}) — pantau: ${fmtInt(tierCounts.slow)} slow · ${fmtInt(tierCounts.dormant)} dormant · ${fmtInt(tierCounts.inactive)} pasif lama`,
+      shortLabel: 'Jarang Order',
+      title: 'Toko Lama Tak Order',
+      description: `${activePolicyOpt.label} (${activePolicyOpt.shortRule}) — pantau: ${fmtInt(tierCounts.slow)} mulai jarang · ${fmtInt(tierCounts.dormant)} lama tak order · ${fmtInt(tierCounts.inactive)} lama berhenti`,
       value: metrics.outletDormant,
       pct: dormantPct,
       barPct: Math.min(100, dormantFromTx),
@@ -236,15 +240,15 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
       colorBarFrom: '#B91C1C',
       colorBarTo: '#F87171',
       icon: <AlertCircle className="w-5 h-5" />,
-      insight: `Laporan awal mencatat ${fmtInt(metrics.outletDormant)} outlet tanpa order >3 bulan (${fmtPct(dormantFromTx, 1)} dari pernah order). Dengan aturan "${activePolicyOpt.label}" pada ${fmtInt(classifiedDormant.length)} daftar pantau teratas: ${fmtInt(tierCounts.dormant)} Dormant (perlu reaktivasi), ${fmtInt(tierCounts.slow)} Slow / Pantau (wajar jika stok masih ada), dan ${fmtInt(tierCounts.inactive)} Pasif Lama (≥12 bln).`,
+      insight: `Laporan awal mencatat ${fmtInt(metrics.outletDormant)} toko tidak belanja >3 bulan (${fmtPct(dormantFromTx, 1)} dari yang pernah belanja). Dengan aturan "${activePolicyOpt.label}" pada ${fmtInt(classifiedDormant.length)} toko teratas: ${fmtInt(tierCounts.dormant)} Lama Tak Order (perlu dihubungi), ${fmtInt(tierCounts.slow)} Mulai Jarang Order (wajar jika stok masih ada), dan ${fmtInt(tierCounts.inactive)} Lama Berhenti (≥12 bln).`,
       actionHint:
         dormantPolicy === 'by-channel'
-          ? 'Dahulukan PBF/Grosir >3 bulan; untuk Apotek 4–6 bulan cukup cek sisa stok sebelum follow-up keras.'
+          ? 'Dahulukan PBF/Grosir >3 bulan; untuk Apotek 4–6 bulan cukup cek sisa stok dulu.'
           : dormantPolicy === '3m'
-          ? 'Mode ketat cocok untuk dorongan omzet cepat — cek apakah ada kendala stok di outlet besar.'
+          ? 'Batas ketat cocok untuk dorong penjualan cepat — cek apakah stok di toko besar masih ada.'
           : dormantPolicy === '6m'
-          ? 'Fokuskan sales ke outlet berlabel Dormant (>6 bln), sementara Slow / Pantau cukup dikonfirmasi stok.'
-          : 'Evaluasi akun Pasif Lama (≥12 bln) dan jaga hubungan dengan outlet Slow / Pantau (4–11 bln).',
+          ? 'Fokus hubungi toko yang Lama Tak Order (>6 bln), sisanya cukup tanyakan sisa stok.'
+          : 'Evaluasi toko Lama Berhenti (≥12 bln) dan jaga hubungan dengan toko yang Mulai Jarang Order (4–11 bln).',
     },
   ];
 
@@ -302,10 +306,10 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
       <div className="report-reveal flex flex-col xl:flex-row xl:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-            Performa Outlet, Repeat & Dormant
+            Data Toko, Pelanggan Tetap &amp; Lama Tak Order
           </h1>
           <p className="text-sm text-ink-muted mt-1">
-            Funnel 3D interaktif dari populasi resmi, akuisisi aktif, loyalitas repeat, hingga target reaktivasi dormant
+            Alur 3D dari total toko terdaftar, toko aktif, pelanggan setia, hingga toko yang perlu dihubungi kembali
           </p>
         </div>
 
@@ -313,7 +317,7 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
           <div className="flex flex-wrap items-center gap-1 p-1 bg-surface border border-hairline rounded-xl">
             <span className="inline-flex items-center gap-1.5 px-2.5 text-[11px] font-semibold text-ink-muted">
               <Clock className="w-3.5 h-3.5 text-accent-text" />
-              Aturan Dormant:
+              Batas Lama Tak Order:
             </span>
             {DORMANT_POLICY_OPTIONS.map((opt) => {
               const active = dormantPolicy === opt.id;
@@ -359,71 +363,26 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div>
               <h2 className="font-display text-lg font-bold text-ink">
-                Akuisisi New Outlet vs Outlet Order
+                Toko Baru vs Total Toko Belanja
               </h2>
               <p className="text-xs text-ink-muted">
-                Jumlah outlet pertama kali belanja vs total aktif per bulan
+                Jumlah toko yang baru pertama kali belanja dibanding total toko aktif per bulan
               </p>
-            </div>
-            <div className="flex items-center gap-0.5 p-1 bg-surface border border-hairline rounded-lg">
-              <button
-                type="button"
-                onClick={() => setAcqView('3d')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                  acqView === '3d' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                <Box className="w-3.5 h-3.5" /> 3D
-              </button>
-              <button
-                type="button"
-                onClick={() => setAcqView('2d')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                  acqView === '2d' ? 'bg-hero text-white' : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                <BarChart3 className="w-3.5 h-3.5" /> 2D
-              </button>
             </div>
           </div>
 
-          {acqView === '3d' ? (
-            <InteractiveColumn3D
-              data={threeAcqData}
-              series={[
-                { key: 'activeOutlet', label: 'Outlet Order', color: '#2563EB' },
-                { key: 'newOutlet', label: 'New Outlet', color: '#16A34A' },
-              ]}
-              mode="grouped"
-              unitLabel="outlet"
-              isDecimal={false}
-              height={240}
-              subtitle="Klik batang bulan untuk melihat persentase akuisisi outlet baru"
-            />
-          ) : (
-            <div className="bg-surface rounded-2xl border border-hairline p-6 flex-1 min-h-[310px]">
-              <div className="h-[260px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={newOutletData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EF" vertical={false} />
-                    <XAxis dataKey="bulan" tick={{ fontSize: 12, fill: '#52655C' }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 11, fill: '#64756D' }} axisLine={false} tickLine={false} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: '#14261E',
-                        border: 'none',
-                        borderRadius: '8px',
-                        color: '#FFFFFF',
-                        fontSize: '12px',
-                      }}
-                    />
-                    <Bar dataKey="activeOutlet" name="Outlet Order" fill="#2563EB" radius={[5, 5, 0, 0]} barSize={20} animationDuration={680} />
-                    <Bar dataKey="newOutlet" name="New Outlet" fill="#16A34A" radius={[5, 5, 0, 0]} barSize={20} animationDuration={820} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          )}
+          <InteractiveColumn3D
+            data={threeAcqData}
+            series={[
+              { key: 'activeOutlet', label: 'Outlet Order', color: '#2563EB' },
+              { key: 'newOutlet', label: 'New Outlet', color: '#16A34A' },
+            ]}
+            mode="grouped"
+            unitLabel="outlet"
+            isDecimal={false}
+            height={240}
+            subtitle="Klik batang bulan untuk melihat persentase akuisisi outlet baru"
+          />
         </div>
 
         <div
@@ -432,10 +391,10 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
         >
           <div>
             <h2 className="font-display text-lg font-bold text-ink">
-              Distribusi Frekuensi Repeat Order
+              Seberapa Sering Toko Membeli
             </h2>
             <p className="text-xs text-ink-muted mb-4">
-              Semakin kanan semakin loyal — jumlah outlet & volume ({suffix})
+              Semakin ke kanan semakin sering belanja — jumlah toko &amp; volume ({suffix})
             </p>
           </div>
           <div className="h-[285px] w-full">
@@ -516,8 +475,8 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
           style={{ ['--reveal-delay' as string]: '300ms' }}
         >
           <div>
-            <h2 className="font-display text-lg font-bold text-ink">Komposisi Kanal 3D</h2>
-            <p className="text-xs text-ink-muted">Klik irisan donat 3D untuk melihat kontribusi kanal</p>
+            <h2 className="font-display text-lg font-bold text-ink">Pembagian Jenis Toko</h2>
+            <p className="text-xs text-ink-muted">Klik bagian grafik 3D untuk melihat porsi tiap jenis toko</p>
           </div>
           {channelDonutData.length > 0 && (
             <>
@@ -586,11 +545,11 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
             <div className="flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-[#DC2626]" />
               <h2 className="font-display text-lg font-bold text-ink">
-                Target Reaktivasi Outlet Dormant
+                Daftar Toko yang Perlu Dihubungi Kembali
               </h2>
             </div>
             <p className="text-xs text-ink-muted mt-0.5">
-              Daftar pantau {fmtInt(classifiedDormant.length)} outlet bernilai tinggi dengan aturan{' '}
+              Pantau {fmtInt(classifiedDormant.length)} toko bernilai besar dengan aturan{' '}
               <span className="font-semibold text-ink">{activePolicyOpt.label}</span> ({activePolicyOpt.shortRule})
             </p>
           </div>
@@ -601,11 +560,13 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
               {(
                 [
                   { id: 'all', label: 'Semua', count: classifiedDormant.length },
-                  { id: 'dormant', label: 'Dormant', count: tierCounts.dormant },
-                  { id: 'slow', label: 'Slow / Pantau', count: tierCounts.slow },
-                  { id: 'inactive', label: 'Pasif Lama', count: tierCounts.inactive },
+                  { id: 'dormant', label: 'Lama Tak Order', count: tierCounts.dormant },
+                  { id: 'slow', label: 'Mulai Jarang', count: tierCounts.slow },
+                  { id: 'inactive', label: 'Lama Berhenti', count: tierCounts.inactive },
                 ] as const
-              ).map((t) => (
+              )
+                .filter((t) => t.id === 'all' || t.count > 0)
+                .map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -705,6 +666,14 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
                           : `${fmtCompact(d.totalPcs)} PCS`}
                       </span>
                     </div>
+                    <div className="pt-2 border-t border-divider">
+                      <FollowUpControl
+                        itemKey={`outlet:${d.idOutlet}`}
+                        readOnly={presentationMode}
+                        compact
+                        defaultPicPlaceholder="Nama sales/PIC"
+                      />
+                    </div>
                   </div>
                 </div>
               );
@@ -712,9 +681,11 @@ export default function OutletView({ metrics, unit, onOpenUpload }: OutletViewPr
           </div>
         )}
 
-        <p className="text-[11px] text-ink-muted mt-4 pt-3 border-t border-divider">
-          Lama tidak order dihitung otomatis dari bulan transaksi terbaru ({latestMonthNo}/{latestYear}). Saat file Excel lintas tahun diunggah, status <span className="font-semibold text-ink-soft">Pasif Lama (≥12 bln)</span> akan otomatis terdeteksi akurat.
-        </p>
+        {!presentationMode && (
+          <p className="text-[11px] text-ink-muted mt-4 pt-3 border-t border-divider">
+            Lama tidak belanja dihitung otomatis dari bulan penjualan terbaru ({latestMonthNo}/{latestYear}). Saat file Excel lintas tahun diunggah, status <span className="font-semibold text-ink-soft">Lama Berhenti (≥12 bln)</span> otomatis terhitung lebih akurat.
+          </p>
+        )}
       </div>
     </div>
   );

@@ -13,14 +13,12 @@ import {
 import {
   Megaphone,
   Target,
-  MapPin,
   Copy,
   Check,
   AlertTriangle,
   CheckCircle2,
   Info,
   Package,
-  Search,
   Upload,
   Wallet,
   Sparkles,
@@ -44,7 +42,10 @@ interface MetaAdsViewProps {
   datasets: Record<PduId, PduDataset>;
   unit: DisplayUnit;
   onOpenUpload: (pduId?: PduId) => void;
+  presentationMode?: boolean;
 }
+
+type MetaAdsTab = 'prioritas' | 'simulasi' | 'panduan';
 
 const QUADRANT_META: Record<
   AdsQuadrant,
@@ -58,14 +59,14 @@ const QUADRANT_META: Record<
     text: 'text-[#B91C1C]',
   },
   repeat: {
-    label: 'Dorong Repeat',
+    label: 'Ajak Beli Lagi',
     color: '#D97706',
     bgSoft: 'bg-[#FFFBEB]',
     border: 'border-[#FDE68A]',
     text: 'text-[#B45309]',
   },
   'cross-sell': {
-    label: 'Cross-Sell',
+    label: 'Tawarkan Produk Lain',
     color: '#0F766E',
     bgSoft: 'bg-accent-soft',
     border: 'border-accent-border',
@@ -78,13 +79,13 @@ export default function MetaAdsView({
   datasets,
   unit,
   onOpenUpload,
+  presentationMode = false,
 }: MetaAdsViewProps) {
+  const [activeSubTab, setActiveSubTab] = useState<MetaAdsTab>('prioritas');
   const [useAutoBudget, setUseAutoBudget] = useState<boolean>(true);
   const [manualBudgetJt, setManualBudgetJt] = useState<number>(10);
   const [categoryFilter, setCategoryFilter] = useState<ProductCategoryId>('all');
   const [skuFilter, setSkuFilter] = useState<string>('all');
-  const [quadrantFilter, setQuadrantFilter] = useState<'all' | AdsQuadrant>('all');
-  const [citySearch, setCitySearch] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const suffix = unitSuffix(unit);
@@ -144,7 +145,7 @@ export default function MetaAdsView({
   const budgetDonutSlices = useMemo(
     () =>
       strategy.blueprints.map((bp) => ({
-        name: bp.id === 'ekspansi' ? 'Area Kosong' : bp.id === 'repeat' ? 'Repeat & Retarget' : 'Cross-Sell SKU',
+        name: bp.id === 'ekspansi' ? 'Area Kosong' : bp.id === 'repeat' ? 'Beli Lagi' : 'Produk Lain',
         value: Math.round((totalBudgetRp * bp.budgetSharePct) / 100),
         color: bp.color,
         subLabel: `${bp.budgetSharePct}% · ${fmtRupiahCompact((totalBudgetRp * bp.budgetSharePct) / 100)}`,
@@ -172,36 +173,21 @@ export default function MetaAdsView({
     [strategy.topOpportunityCities]
   );
 
-  const filteredCities = useMemo(() => {
-    const q = citySearch.trim().toLowerCase();
-    return strategy.allCities.filter((c) => {
-      if (quadrantFilter !== 'all' && c.quadrant !== quadrantFilter) return false;
-      if (!q) return true;
-      return (
-        c.kota.toLowerCase().includes(q) ||
-        c.pduShortName.toLowerCase().includes(q) ||
-        c.pduName.toLowerCase().includes(q) ||
-        c.recommendedSku.toLowerCase().includes(q) ||
-        c.provinsi.toLowerCase().includes(q)
-      );
-    });
-  }, [strategy.allCities, quadrantFilter, citySearch]);
-
   const handleCopyBrief = async (bp: CampaignBlueprint) => {
     const allocatedRp = Math.round((totalBudgetRp * bp.budgetSharePct) / 100);
     const brief = [
-      `BRIEF KAMPANYE META ADS — PT HERBACORE`,
+      `RENCANA KAMPANYE META ADS — PT HERBACORE`,
       `Strategi: ${bp.title} (${bp.badge})`,
-      `Objective: ${bp.objective}`,
-      `Estimasi Anggaran: ${fmtRupiahCompact(allocatedRp)} / bulan (${bp.budgetSharePct}%)`,
-      `Target Kota Utama: ${bp.targetCities.length > 0 ? bp.targetCities.join(', ') : 'Seluruh area aktif'}`,
+      `Tujuan Iklan: ${bp.objective}`,
+      `Perkiraan Anggaran: ${fmtRupiahCompact(allocatedRp)} / bulan (${bp.budgetSharePct}%)`,
+      `Kota Sasaran Utama: ${bp.targetCities.length > 0 ? bp.targetCities.join(', ') : 'Seluruh area aktif'}`,
       `Produk Fokus: ${bp.focusProducts.join(', ')}`,
-      `Target Audiens: ${bp.audience}`,
-      `Placement: ${bp.placements}`,
-      `Angle Konten: ${bp.contentAngle}`,
-      `Contoh Hook Copy: ${bp.copyHook}`,
-      `CTA: ${bp.cta}`,
-      `KPI Pantauan: ${bp.kpiFocus}`,
+      `Target Penonton: ${bp.audience}`,
+      `Tempat Tayang: ${bp.placements}`,
+      `Ide Konten: ${bp.contentAngle}`,
+      `Kalimat Pembuka: ${bp.copyHook}`,
+      `Tombol Ajakan: ${bp.cta}`,
+      `Target Dipantau: ${bp.kpiFocus}`,
     ].join('\n');
 
     try {
@@ -222,7 +208,7 @@ export default function MetaAdsView({
             Kesimpulan & Strategi Meta Ads
           </h1>
           <p className="text-sm text-ink-muted mt-1">
-            Rekomendasi area kosong, prioritas produk, dan rencana kampanye berdasarkan konsolidasi 5 PDU
+            Saran area kosong, prioritas produk, dan rencana iklan berdasarkan gabungan 5 distributor
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
@@ -265,7 +251,7 @@ export default function MetaAdsView({
 
         <div className="flex items-center gap-2">
           <select
-            aria-label="Filter produk SKU spesifik"
+            aria-label="Pilih produk tertentu"
             value={skuFilter}
             onChange={(e) => setSkuFilter(e.target.value)}
             className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent/30 ${
@@ -275,7 +261,7 @@ export default function MetaAdsView({
             }`}
           >
             <option value="all">
-              {categoryFilter === 'all' ? 'Semua SKU' : 'Semua SKU di Kategori'}
+              {categoryFilter === 'all' ? 'Semua Produk' : 'Semua Produk di Kategori'}
             </option>
             {availableSkus.map((sku) => (
               <option key={sku.kode} value={sku.kode}>
@@ -327,7 +313,7 @@ export default function MetaAdsView({
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-white/15">
           <div className="rounded-xl bg-white/8 border border-white/10 px-4 py-3">
-            <p className="text-[11px] text-white/70">Outlet Gap (Belum Order)</p>
+            <p className="text-[11px] text-white/70">Toko Belum Beli</p>
             <p className="font-num text-2xl font-bold text-white mt-0.5">
               <AnimatedNumber value={strategy.totalGapOutlet} />
             </p>
@@ -339,13 +325,13 @@ export default function MetaAdsView({
             </p>
           </div>
           <div className="rounded-xl bg-white/8 border border-white/10 px-4 py-3">
-            <p className="text-[11px] text-white/70">SKU Siap Gas / Dorong</p>
+            <p className="text-[11px] text-white/70">Produk Siap Diiklankan</p>
             <p className="font-num text-2xl font-bold text-emerald-300 mt-0.5">
               <AnimatedNumber value={strategy.readySkus.length} />
             </p>
           </div>
           <div className="rounded-xl bg-white/8 border border-white/10 px-4 py-3">
-            <p className="text-[11px] text-white/70">Outlet Dormant (Retarget)</p>
+            <p className="text-[11px] text-white/70">Toko Lama Tak Order</p>
             <p className="font-num text-2xl font-bold text-white mt-0.5">
               <AnimatedNumber value={strategy.totalDormantOutlet} />
             </p>
@@ -353,29 +339,64 @@ export default function MetaAdsView({
         </div>
       </section>
 
-      {/* Row 2: Priority City Chart + Interactive Budget Allocation Simulator */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* 3-Tab Sub Navigation */}
+      <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-surface border border-hairline rounded-2xl w-fit max-w-full">
+        {(
+          [
+            { id: 'prioritas', label: 'Kota & Produk Prioritas' },
+            { id: 'simulasi', label: 'Simulasi Anggaran & Untung' },
+            { id: 'panduan', label: 'Panduan Iklan Siap Salin' },
+          ] as { id: MetaAdsTab; label: string }[]
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveSubTab(tab.id)}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              activeSubTab === tab.id
+                ? 'bg-hero text-white shadow-xs'
+                : 'text-ink-soft hover:text-ink hover:bg-canvas'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Simulation Notice Banner when on Simulasi tab */}
+      {activeSubTab === 'simulasi' && (
+        <div className="rounded-xl bg-[#FFFBEB] dark:bg-amber-950/35 border border-[#FCD34D] dark:border-amber-500/45 px-4 py-3 flex items-start gap-2.5 text-xs text-[#92400E] dark:text-amber-200">
+          <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#D97706]" />
+          <p className="leading-relaxed">
+            <strong>Simulasi Perkiraan — bukan data penjualan asli.</strong> Angka anggaran, pembagian biaya, dan proyeksi hasil di bawah digunakan untuk membantu perencanaan iklan sebelum dijalankan.
+          </p>
+        </div>
+      )}
+
+      {/* TAB 1: Kota & Produk Prioritas */}
+      {activeSubTab === 'prioritas' && (
+      <div className="space-y-6">
         {/* Top 10 Opportunity Cities Bar Chart */}
         <div
-          className="report-reveal report-card-3d lg:col-span-7 bg-surface rounded-2xl border border-hairline p-5 sm:p-6 flex flex-col justify-between"
+          className="report-reveal report-card-3d bg-surface rounded-2xl border border-hairline p-5 sm:p-6 flex flex-col justify-between"
           style={{ ['--reveal-delay' as string]: '90ms' }}
         >
           <div className="mb-4">
             <h2 className="font-display text-lg font-bold text-ink">
-              Top 10 Kota Prioritas Iklan (Berdasarkan Gap Outlet)
+              10 Kota Prioritas Iklan (Toko Belum Beli Terbanyak)
             </h2>
             <p className="text-xs text-ink-muted mt-0.5">
-              Jumlah outlet resmi yang belum pernah order · warna menunjukkan strategi kampanye
+              Jumlah toko resmi yang belum pernah membeli · warna menunjukkan jenis iklan
             </p>
           </div>
 
           {cityChartData.length === 0 ? (
             <div className="h-[290px] flex flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-surface-soft text-center px-4">
               <p className="text-sm font-semibold text-ink">
-                Belum ada data kota & outlet resmi
+                Belum ada data kota &amp; toko resmi
               </p>
               <p className="text-xs text-ink-muted mt-1">
-                Unggah Master Outlet Resmi & laporan transaksi PDU agar peta prioritas iklan terbentuk.
+                Upload Daftar Toko Resmi &amp; laporan penjualan distributor agar prioritas iklan muncul.
               </p>
               <button
                 type="button"
@@ -426,19 +447,19 @@ export default function MetaAdsView({
                             <span className="font-semibold text-amber-300">{d.quadrantLabel}</span>
                           </div>
                           <div className="flex justify-between gap-4">
-                            <span className="text-white/75">Outlet Resmi / Order</span>
+                            <span className="text-white/75">Toko Resmi / Beli</span>
                             <span className="font-num font-semibold text-white">
                               {fmtInt(d.resmi)} / {fmtInt(d.aktif)}
                             </span>
                           </div>
                           <div className="flex justify-between gap-4">
-                            <span className="text-white/75">Belum Order (Gap)</span>
+                            <span className="text-white/75">Belum Beli</span>
                             <span className="font-num font-bold text-rose-300">
-                              {fmtInt(d.gap)} outlet
+                              {fmtInt(d.gap)} toko
                             </span>
                           </div>
                           <div className="flex justify-between gap-4">
-                            <span className="text-white/75">Cakupan</span>
+                            <span className="text-white/75">Jangkauan</span>
                             <span className="font-num font-semibold text-emerald-300">
                               {fmtPct(d.coveragePct, 1)}
                             </span>
@@ -480,10 +501,89 @@ export default function MetaAdsView({
           </div>
         </div>
 
+        {/* SKU Stock Readiness for Meta Ads */}
+        <section className="report-reveal space-y-3" style={{ ['--reveal-delay' as string]: '140ms' }}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-bold text-ink inline-flex items-center gap-2">
+                <Package className="w-4 h-4 text-accent-text" />
+                Kesiapan Stok Produk untuk Iklan ({suffix})
+              </h2>
+              <p className="text-xs text-ink-muted mt-0.5">
+                Membandingkan sisa stok gudang 5 distributor dengan rata-rata penjualan agar biaya iklan tidak habis di barang yang hampir kosong
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+            {strategy.productReadiness.map((sku) => {
+              const toneClasses =
+                sku.status === 'siap-gas'
+                  ? 'bg-accent-soft border-accent-border text-accent-text'
+                  : sku.status === 'dorong-stok'
+                  ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
+                  : sku.status === 'tahan-stok'
+                  ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                  : 'bg-surface-soft border-hairline text-ink-muted';
+
+              return (
+                <div
+                  key={sku.kode}
+                  className="report-card-3d bg-surface rounded-xl border border-hairline p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-3 h-3 rounded-full shrink-0"
+                        style={{ backgroundColor: sku.color }}
+                      />
+                      <h3 className="font-display text-sm font-bold text-ink truncate">
+                        {sku.displayName}
+                      </h3>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${toneClasses}`}
+                    >
+                      {sku.statusLabel}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <p className="text-[11px] text-ink-muted">Stok Gudang</p>
+                      <p className="font-num text-base font-bold text-ink">
+                        {fmtDec(sku.stockVal, isKarton ? 1 : 0)}{' '}
+                        <span className="text-[10px] font-normal text-ink-muted">{suffix}</span>
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-ink-muted">Realisasi ({fmtPct(sku.sharePct, 0)})</p>
+                      <p className="font-num text-base font-bold text-accent-text">
+                        {fmtDec(sku.realisasiVal, isKarton ? 1 : 0)}{' '}
+                        <span className="text-[10px] font-normal text-ink-muted">{suffix}</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-ink-muted leading-snug pt-2 border-t border-divider">
+                    {sku.actionNote}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+      )}
+
+      {/* TAB 2: Simulasi Anggaran & Untung */}
+      {activeSubTab === 'simulasi' && (
+      <div className="space-y-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Budget Allocation Simulator + Donut 3D */}
         <div
           className="report-reveal report-card-3d lg:col-span-5 bg-surface rounded-2xl border border-hairline p-5 sm:p-6 flex flex-col justify-between gap-4"
-          style={{ ['--reveal-delay' as string]: '130ms' }}
+          style={{ ['--reveal-delay' as string]: '100ms' }}
         >
           <div>
             <div className="flex items-start justify-between gap-2">
@@ -494,8 +594,8 @@ export default function MetaAdsView({
                 </h2>
                 <p className="text-xs text-ink-muted mt-0.5">
                   {useAutoBudget
-                    ? 'Dihitung otomatis dari area kosong & kesiapan produk 5 PDU'
-                    : `Mode manual · Rekomendasi sistem: ${fmtRupiahCompact(strategy.budgetRecommendation.recommendedTotalRp)}/bln`}
+                    ? 'Dihitung otomatis dari area kosong & kesiapan stok 5 distributor'
+                    : `Atur sendiri · Saran sistem: ${fmtRupiahCompact(strategy.budgetRecommendation.recommendedTotalRp)}/bln`}
                 </p>
               </div>
               <div className="text-right shrink-0">
@@ -583,125 +683,131 @@ export default function MetaAdsView({
             })}
           </div>
         </div>
-      </div>
 
-      {/* Row 2B: Automated Per-City Budget & Targeting Plan */}
-      {strategy.cityAllocations.length > 0 && (
-        <section
-          className="report-reveal bg-surface rounded-2xl border border-hairline p-5 sm:p-6 space-y-4"
-          style={{ ['--reveal-delay' as string]: '145ms' }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-lg font-bold text-ink">
-                Alokasi Anggaran & Penargetan Otomatis per Kota (Top {strategy.cityAllocations.length})
-              </h2>
-              <p className="text-xs text-ink-muted mt-0.5">
-                Rekomendasi budget harian, radius geo, rentang usia, minat, dan produk stok aman siap tempel ke Meta Ads Manager
-              </p>
+        <div className="lg:col-span-7">
+          {/* Interactive ROI & Sales Conversion Projection Calculator */}
+          <MetaAdsRoiCalculator
+            totalBudgetRp={totalBudgetRp}
+            blueprints={strategy.blueprints}
+            sellingInAvgPerKarton={
+              metrics.totalSellingInKarton > 0 && metrics.totalSellingInNetto > 0
+                ? metrics.totalSellingInNetto / metrics.totalSellingInKarton
+                : null
+            }
+          />
+        </div>
+        </div>
+
+        {/* Automated Per-City Budget & Targeting Plan */}
+        {strategy.cityAllocations.length > 0 && (
+          <section
+            className="report-reveal bg-surface rounded-2xl border border-hairline p-5 sm:p-6 space-y-4"
+            style={{ ['--reveal-delay' as string]: '145ms' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-ink">
+                  Pembagian Anggaran &amp; Sasaran Iklan per Kota ({strategy.cityAllocations.length} Kota Utama)
+                </h2>
+                <p className="text-xs text-ink-muted mt-0.5">
+                  Saran anggaran harian, jarak jangkauan kota, usia, minat, dan produk berstok aman siap dipakai di Meta Ads
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyTargetingPlan}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  copiedId === 'targeting-plan'
+                    ? 'bg-accent text-on-accent'
+                    : 'bg-hero text-white hover:bg-accent'
+                }`}
+              >
+                {copiedId === 'targeting-plan' ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                {copiedId === 'targeting-plan' ? 'Rencana Tersalin' : 'Salin Rencana Sasaran'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleCopyTargetingPlan}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                copiedId === 'targeting-plan'
-                  ? 'bg-accent text-on-accent'
-                  : 'bg-hero text-white hover:bg-accent'
-              }`}
-            >
-              {copiedId === 'targeting-plan' ? (
-                <Check className="w-3.5 h-3.5" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-              {copiedId === 'targeting-plan' ? 'Rencana Tersalin' : 'Salin Rencana Targeting'}
-            </button>
-          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {strategy.cityAllocations.map((alloc) => {
-              const monthlyRp = Math.round((totalBudgetRp * alloc.sharePct) / 100);
-              const dailyRp = Math.round(monthlyRp / 30);
-              const qMeta = QUADRANT_META[alloc.quadrant];
-              return (
-                <div
-                  key={alloc.key}
-                  className="report-card-3d rounded-xl bg-surface-soft border border-hairline p-4 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="font-display text-sm font-bold text-ink truncate">
-                          {alloc.kota}
-                        </h3>
-                        <p className="text-[11px] text-ink-muted inline-flex items-center gap-1.5 mt-0.5">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: alloc.pduColor }}
-                          />
-                          {alloc.pduShortName} · Gap {fmtInt(alloc.outletGap)} outlet
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {strategy.cityAllocations.map((alloc) => {
+                const monthlyRp = Math.round((totalBudgetRp * alloc.sharePct) / 100);
+                const dailyRp = Math.round(monthlyRp / 30);
+                const qMeta = QUADRANT_META[alloc.quadrant];
+                return (
+                  <div
+                    key={alloc.key}
+                    className="report-card-3d rounded-xl bg-surface-soft border border-hairline p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="font-display text-sm font-bold text-ink truncate">
+                            {alloc.kota}
+                          </h3>
+                          <p className="text-[11px] text-ink-muted inline-flex items-center gap-1.5 mt-0.5">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: alloc.pduColor }}
+                            />
+                            {alloc.pduShortName} · {fmtInt(alloc.outletGap)} toko belum beli
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${qMeta.bgSoft} ${qMeta.border} ${qMeta.text}`}
+                        >
+                          {alloc.sharePct}% Anggaran
+                        </span>
+                      </div>
+
+                      <div className="rounded-lg bg-surface border border-hairline px-3 py-2 flex items-baseline justify-between gap-2">
+                        <span className="font-num text-sm font-bold text-accent-text">
+                          {fmtRupiahCompact(monthlyRp)}/bln
+                        </span>
+                        <span className="font-num text-[11px] font-semibold text-ink-soft">
+                          {fmtRupiahCompact(dailyRp)}/hari
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5 text-[11.5px]">
+                        <p className="text-ink">
+                          <span className="text-ink-muted">Produk:</span>{' '}
+                          <strong className="font-semibold">{alloc.targetSku}</strong>
+                        </p>
+                        <p className="text-ink">
+                          <span className="text-ink-muted">Area &amp; Usia:</span>{' '}
+                          <span className="font-medium">{alloc.geoRadius} · {alloc.ageRange}</span>
+                        </p>
+                        <p className="text-ink-soft leading-snug">
+                          <span className="text-ink-muted">Minat:</span> {alloc.audienceInterests}
                         </p>
                       </div>
-                      <span
-                        className={`px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${qMeta.bgSoft} ${qMeta.border} ${qMeta.text}`}
-                      >
-                        {alloc.sharePct}% Budget
-                      </span>
                     </div>
 
-                    <div className="rounded-lg bg-surface border border-hairline px-3 py-2 flex items-baseline justify-between gap-2">
-                      <span className="font-num text-sm font-bold text-accent-text">
-                        {fmtRupiahCompact(monthlyRp)}/bln
-                      </span>
-                      <span className="font-num text-[11px] font-semibold text-ink-soft">
-                        {fmtRupiahCompact(dailyRp)}/hari
-                      </span>
-                    </div>
-
-                    <div className="space-y-1.5 text-[11.5px]">
-                      <p className="text-ink">
-                        <span className="text-ink-muted">Produk:</span>{' '}
-                        <strong className="font-semibold">{alloc.targetSku}</strong>
-                      </p>
-                      <p className="text-ink">
-                        <span className="text-ink-muted">Geo & Usia:</span>{' '}
-                        <span className="font-medium">{alloc.geoRadius} · {alloc.ageRange}</span>
-                      </p>
-                      <p className="text-ink-soft leading-snug">
-                        <span className="text-ink-muted">Minat:</span> {alloc.audienceInterests}
-                      </p>
-                    </div>
+                    <p className="pt-2 border-t border-divider text-[10.5px] text-ink-muted leading-snug">
+                      {alloc.rationale}
+                    </p>
                   </div>
-
-                  <p className="pt-2 border-t border-divider text-[10.5px] text-ink-muted leading-snug">
-                    {alloc.rationale}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </div>
       )}
 
-      {/* Row 2C: Interactive ROI & Sales Conversion Projection Calculator */}
-      <MetaAdsRoiCalculator
-        totalBudgetRp={totalBudgetRp}
-        blueprints={strategy.blueprints}
-        sellingInAvgPerKarton={
-          metrics.totalSellingInKarton > 0 && metrics.totalSellingInNetto > 0
-            ? metrics.totalSellingInNetto / metrics.totalSellingInKarton
-            : null
-        }
-      />
-
-      {/* Row 3: 3 Actionable Meta Ads Campaign Blueprint Cards */}
+      {/* TAB 3: Panduan Iklan Siap Salin */}
+      {activeSubTab === 'panduan' && (
+      <div className="space-y-6">
       <section className="space-y-3">
         <div className="report-reveal" style={{ ['--reveal-delay' as string]: '160ms' }}>
           <h2 className="font-display text-lg font-bold text-ink">
-            Rancangan 3 Kampanye Meta Ads Siap Eksekusi
+            Rancangan 3 Kampanye Meta Ads Siap Dipakai
           </h2>
           <p className="text-xs text-ink-muted mt-0.5">
-            Klik &ldquo;Salin Brief&rdquo; untuk langsung mengirim panduan iklan ke tim kreatif / pengelola Meta Ads
+            Klik &ldquo;Salin Panduan&rdquo; untuk langsung mengirim arahan iklan ke tim kreatif atau pengelola iklan
           </p>
         </div>
 
@@ -725,7 +831,7 @@ export default function MetaAdsView({
                         {bp.badge}
                       </span>
                       <h3 className="font-display text-base font-bold text-ink">{bp.title}</h3>
-                      <p className="text-xs text-ink-muted mt-0.5">Objective: {bp.objective}</p>
+                      <p className="text-xs text-ink-muted mt-0.5">Tujuan Iklan: {bp.objective}</p>
                     </div>
                     <div className="text-right shrink-0">
                       <p className="font-num text-sm font-bold text-ink">
@@ -772,19 +878,19 @@ export default function MetaAdsView({
 
                     <div className="rounded-xl bg-surface-soft border border-hairline p-3">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted mb-1">
-                        Contoh Hook Copy
+                        Contoh Kalimat Pembuka
                       </p>
                       <p className="text-xs text-ink leading-relaxed italic">{bp.copyHook}</p>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-ink-muted">
-                      <span>CTA: <strong className="text-ink">{bp.cta}</strong></span>
+                      <span>Tombol Ajakan: <strong className="text-ink">{bp.cta}</strong></span>
                     </div>
                   </div>
                 </div>
 
                 <div className="pt-3 border-t border-divider flex items-center justify-between gap-3">
-                  <p className="text-[11px] text-ink-muted leading-tight">KPI: {bp.kpiFocus}</p>
+                  <p className="text-[11px] text-ink-muted leading-tight">Target: {bp.kpiFocus}</p>
                   <button
                     type="button"
                     onClick={() => handleCopyBrief(bp)}
@@ -795,7 +901,7 @@ export default function MetaAdsView({
                     }`}
                   >
                     {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    {isCopied ? 'Tersalin' : 'Salin Brief'}
+                    {isCopied ? 'Tersalin' : 'Salin Panduan'}
                   </button>
                 </div>
               </div>
@@ -804,235 +910,25 @@ export default function MetaAdsView({
         </div>
       </section>
 
-      {/* Row 4: SKU Stock Readiness for Meta Ads */}
-      <section className="report-reveal space-y-3" style={{ ['--reveal-delay' as string]: '220ms' }}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-display text-lg font-bold text-ink inline-flex items-center gap-2">
-              <Package className="w-4 h-4 text-accent-text" />
-              Kesiapan Produk untuk Didorong Iklan ({suffix})
-            </h2>
-            <p className="text-xs text-ink-muted mt-0.5">
-              Membandingkan sisa stok gudang 5 PDU vs rata-rata laju jual agar anggaran ads tidak terbuang di stok tipis
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-          {strategy.productReadiness.map((sku) => {
-            const toneClasses =
-              sku.status === 'siap-gas'
-                ? 'bg-accent-soft border-accent-border text-accent-text'
-                : sku.status === 'dorong-stok'
-                ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
-                : sku.status === 'tahan-stok'
-                ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
-                : 'bg-surface-soft border-hairline text-ink-muted';
-
-            return (
-              <div
-                key={sku.kode}
-                className="report-card-3d bg-surface rounded-xl border border-hairline p-4 flex flex-col justify-between gap-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-3 h-3 rounded-full shrink-0"
-                      style={{ backgroundColor: sku.color }}
-                    />
-                    <h3 className="font-display text-sm font-bold text-ink truncate">
-                      {sku.displayName}
-                    </h3>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${toneClasses}`}
-                  >
-                    {sku.statusLabel}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <p className="text-[11px] text-ink-muted">Stok Gudang</p>
-                    <p className="font-num text-base font-bold text-ink">
-                      {fmtDec(sku.stockVal, isKarton ? 1 : 0)}{' '}
-                      <span className="text-[10px] font-normal text-ink-muted">{suffix}</span>
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-ink-muted">Realisasi ({fmtPct(sku.sharePct, 0)})</p>
-                    <p className="font-num text-base font-bold text-accent-text">
-                      {fmtDec(sku.realisasiVal, isKarton ? 1 : 0)}{' '}
-                      <span className="text-[10px] font-normal text-ink-muted">{suffix}</span>
-                    </p>
-                  </div>
-                </div>
-
-                <p className="text-[11px] text-ink-muted leading-snug pt-2 border-t border-divider">
-                  {sku.actionNote}
-                </p>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Row 5: Filterable City Action Explorer (No Table!) */}
-      <section className="report-reveal space-y-3" style={{ ['--reveal-delay' as string]: '260ms' }}>
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <h2 className="font-display text-lg font-bold text-ink inline-flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-accent-text" />
-              Peta Kota Sasaran Iklan ({filteredCities.length} kota)
-            </h2>
-            <p className="text-xs text-ink-muted mt-0.5">
-              Rincian strategi per kota berdasarkan cakupan outlet resmi, repeat order & produk yang masih lemah
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={citySearch}
-                onChange={(e) => setCitySearch(e.target.value)}
-                placeholder="Cari kota, PDU, produk…"
-                className="pl-8 pr-3 py-1.5 rounded-xl bg-surface border border-hairline text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent/30 w-48"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-surface border border-hairline rounded-xl">
-              {([
-                { id: 'all', label: 'Semua' },
-                { id: 'ekspansi', label: 'Area Kosong' },
-                { id: 'repeat', label: 'Repeat' },
-                { id: 'cross-sell', label: 'Cross-Sell' },
-              ] as const).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setQuadrantFilter(opt.id)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                    quadrantFilter === opt.id
-                      ? 'bg-hero text-white'
-                      : 'text-ink-soft hover:text-ink'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {filteredCities.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-hairline bg-surface-soft py-10 px-4 text-center">
-            <p className="text-sm font-semibold text-ink">Tidak ada kota yang cocok dengan filter ini</p>
-            <p className="text-xs text-ink-muted mt-1">Ubah kata kunci pencarian atau pilih kategori strategi lain.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filteredCities.slice(0, 12).map((city) => {
-              const qMeta = QUADRANT_META[city.quadrant];
-              const covWidth = city.coveragePct !== null ? Math.max(2, Math.min(100, city.coveragePct)) : 0;
-              return (
-                <div
-                  key={city.key}
-                  className="report-card-3d bg-surface rounded-2xl border border-hairline p-4 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="font-display text-sm font-bold text-ink truncate">
-                          {city.kota}
-                        </h3>
-                        <p className="text-[11px] text-ink-muted inline-flex items-center gap-1.5 mt-0.5">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: city.pduColor }}
-                          />
-                          {city.pduShortName} · Skor {city.priorityScore}/100
-                        </p>
-                      </div>
-                      <span
-                        className={`px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${qMeta.bgSoft} ${qMeta.border} ${qMeta.text}`}
-                      >
-                        {qMeta.label}
-                      </span>
-                    </div>
-
-                    {/* Coverage Bar */}
-                    <div>
-                      <div className="flex justify-between text-[11px] mb-1">
-                        <span className="text-ink-muted">
-                          Cakupan {fmtInt(city.totalOutlet)} / {fmtInt(city.outletResmi)} outlet
-                        </span>
-                        <span className="font-num font-bold text-ink">
-                          {fmtPct(city.coveragePct, 0)}
-                        </span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all duration-500"
-                          style={{ width: `${covWidth}%`, backgroundColor: qMeta.color }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-xs pt-1">
-                      <div className="rounded-lg bg-surface-soft px-2.5 py-1.5">
-                        <p className="text-[10px] text-ink-muted">Belum Order (Gap)</p>
-                        <p className="font-num font-bold text-ink">{fmtInt(city.outletGap)}</p>
-                      </div>
-                      <div className="rounded-lg bg-surface-soft px-2.5 py-1.5">
-                        <p className="text-[10px] text-ink-muted">Order 1x / Repeat</p>
-                        <p className="font-num font-bold text-ink">
-                          {fmtInt(city.outlet1x)} / {fmtInt(city.outletRepeat)}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="text-[11px] space-y-1">
-                      <p className="text-ink">
-                        <span className="font-semibold">Produk Fokus:</span> {city.recommendedSku}
-                      </p>
-                      <p className="text-ink-muted leading-snug">{city.recommendedReason}</p>
-                    </div>
-                  </div>
-
-                  <p className="pt-2 border-t border-divider text-[10.5px] text-ink-muted">
-                    {city.campaignObjective}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        )}
-        {filteredCities.length > 12 && (
-          <p className="text-xs text-ink-muted text-center">
-            Menampilkan 12 kota prioritas teratas dari {filteredCities.length} kota — gunakan pencarian untuk menemukan kota lain.
-          </p>
-        )}
-      </section>
-
-      {/* Row 6: Pre-launch Guardrail Checklist */}
+      {/* Pre-launch Guardrail Checklist */}
       {strategy.guardrails.length > 0 && (
         <section
           className="report-reveal bg-surface rounded-2xl border border-hairline p-5 sm:p-6 space-y-3"
-          style={{ ['--reveal-delay' as string]: '300ms' }}
+          style={{ ['--reveal-delay' as string]: '220ms' }}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-base font-bold text-ink">
-              Checklist Sebelum Menyalakan Iklan
+              Hal yang Perlu Dicek Sebelum Iklan Dijalankan
             </h2>
-            <button
-              type="button"
-              onClick={() => onOpenUpload()}
-              className="text-xs font-semibold text-accent-text hover:underline cursor-pointer"
-            >
-              Lengkapi Data Excel →
-            </button>
+            {!presentationMode && (
+              <button
+                type="button"
+                onClick={() => onOpenUpload()}
+                className="text-xs font-semibold text-accent-text hover:underline cursor-pointer"
+              >
+                Lengkapi Data Excel →
+              </button>
+            )}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {strategy.guardrails.map((g, i) => {
@@ -1069,6 +965,8 @@ export default function MetaAdsView({
             })}
           </div>
         </section>
+      )}
+      </div>
       )}
     </div>
   );

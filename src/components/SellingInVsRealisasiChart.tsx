@@ -215,7 +215,7 @@ export default function SellingInVsRealisasiChart({
 
   const scopeLabel =
     scopePdu === 'all'
-      ? 'Gabungan 5 PDU'
+      ? 'Gabungan 5 Distributor'
       : PDU_PROFILES.find((p) => p.id === scopePdu)?.nama ?? scopePdu;
 
   const renderTooltip = ({
@@ -312,7 +312,7 @@ export default function SellingInVsRealisasiChart({
           </div>
           {pt.rasioSerapan !== null && (
             <div className="flex items-center justify-between gap-4">
-              <span className="text-white/70">Rasio Serapan</span>
+              <span className="text-white/70">Persentase Terjual</span>
               <span className="font-num font-semibold text-white">
                 {fmtPct(pt.rasioSerapan, 1)}
               </span>
@@ -358,10 +358,10 @@ export default function SellingInVsRealisasiChart({
       return `Pada ${activePoint.fullLabel}, tercatat pengambilan (Selling-In) ${formatVal(activePoint.sellingIn)} ${suffix} tanpa realisasi penjualan keluar.`;
     }
     if (activePoint.selisih > 0) {
-      return `Realisasi melampaui Selling-In sebesar +${formatVal(activePoint.selisih)} ${suffix} — serapan pasar tinggi, stok gudang distributor berkurang.`;
+      return `Penjualan keluar melebihi barang masuk sebesar +${formatVal(activePoint.selisih)} ${suffix} — penjualan sangat lancar, stok gudang berkurang.`;
     }
     if (activePoint.selisih < 0) {
-      return `Selling-In lebih besar ${formatVal(Math.abs(activePoint.selisih))} ${suffix} dibanding realisasi — pasokan masuk menambah cadangan stok gudang.`;
+      return `Barang masuk lebih besar ${formatVal(Math.abs(activePoint.selisih))} ${suffix} dibanding penjualan keluar — stok cadangan gudang bertambah.`;
     }
     return `Selling-In dan realisasi seimbang pada ${activePoint.fullLabel}.`;
   }, [activePoint, suffix, isKarton]);
@@ -383,7 +383,7 @@ export default function SellingInVsRealisasiChart({
             </h2>
           </div>
           <p className="text-xs sm:text-sm text-ink-muted mt-1">
-            Perbandingan pergerakan pengambilan distributor (Selling-In) dan penjualan keluar (Realisasi) · {scopeLabel}
+            Perbandingan barang masuk ke distributor (Selling-In) dan penjualan keluar (Realisasi) · {scopeLabel}
           </p>
         </div>
 
@@ -492,7 +492,7 @@ export default function SellingInVsRealisasiChart({
             </p>
             {avgSerapanPct !== null && (
               <span className="font-num text-xs font-semibold text-ink-soft shrink-0">
-                Serapan {fmtPct(avgSerapanPct, 1)}
+                Terjual {fmtPct(avgSerapanPct, 1)}
               </span>
             )}
           </div>
@@ -713,7 +713,7 @@ export default function SellingInVsRealisasiChart({
                 <>
                   <span className="text-ink-muted">·</span>
                   <span className="font-num text-ink-soft font-medium">
-                    Serapan {fmtPct(activePoint.rasioSerapan, 1)}
+                    Terjual {fmtPct(activePoint.rasioSerapan, 1)}
                   </span>
                 </>
               )}

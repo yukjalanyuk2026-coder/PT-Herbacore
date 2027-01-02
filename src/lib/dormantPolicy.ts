@@ -12,31 +12,31 @@ export interface DormantPolicyOption {
 export const DORMANT_POLICY_OPTIONS: DormantPolicyOption[] = [
   {
     id: 'by-channel',
-    label: 'Per Kanal',
-    shortRule: 'PBF > 3 bln · Apotek > 6 bln',
+    label: 'Per Jenis Toko',
+    shortRule: 'Grosir > 3 bln · Apotek > 6 bln',
     description:
-      'PBF/Grosir cepat berputar (>3 bln = Dormant). Apotek/Toko Obat 4–6 bln masuk Slow / Pantau, baru >6 bln = Dormant.',
+      'Grosir/PBF berputar cepat (>3 bln tanpa order = Lama Tak Order). Apotek/Toko Obat 4–6 bln masuk Mulai Jarang Order, baru >6 bln = Lama Tak Order.',
   },
   {
     id: '3m',
     label: '3 Bln',
-    shortRule: 'Semua outlet > 3 bln',
+    shortRule: 'Semua toko > 3 bln',
     description:
-      'Ketat: seluruh outlet tanpa order lebih dari 3 bulan langsung berstatus Dormant (reaktivasi).',
+      'Ketat: semua toko yang tidak belanja lebih dari 3 bulan langsung masuk daftar perlu dihubungi kembali.',
   },
   {
     id: '6m',
     label: '6 Bln',
-    shortRule: 'Semua outlet > 6 bln',
+    shortRule: 'Semua toko > 6 bln',
     description:
-      'Moderat: 4–6 bulan masuk Slow / Pantau (wajar untuk stok apotek), >6 bulan berstatus Dormant.',
+      'Sedang: 4–6 bulan masuk Mulai Jarang Order (wajar untuk stok apotek), >6 bulan = Lama Tak Order.',
   },
   {
     id: '12m',
     label: '12 Bln',
-    shortRule: 'Semua outlet ≥ 12 bln',
+    shortRule: 'Semua toko ≥ 12 bln',
     description:
-      'Longgar: 4–11 bulan masuk Slow / Pantau, baru ≥12 bulan tanpa transaksi dianggap Dormant / Pasif Lama.',
+      'Longgar: 4–11 bulan masuk Mulai Jarang Order, baru ≥12 bulan tanpa belanja dianggap Lama Berhenti.',
   },
 ];
 
@@ -139,14 +139,14 @@ export function classifyDormantOutlet(
       ? 3
       : 6;
 
-  // Long-inactive (>= 12 months) always surfaces as Pasif Lama / evaluasi akun
+  // Long-inactive (>= 12 months) always surfaces as Lama Berhenti / evaluasi akun
   if (idleMonths >= 12) {
     return {
       idleMonths,
       thresholdMonths,
       tier: 'inactive',
-      tierLabel: 'Pasif Lama',
-      actionHint: 'Evaluasi akun / cek kompetitor',
+      tierLabel: 'Lama Berhenti',
+      actionHint: 'Cek ulang toko / lihat pesaing',
       accentHex: '#64748B',
     };
   }
@@ -157,42 +157,42 @@ export function classifyDormantOutlet(
       idleMonths,
       thresholdMonths,
       tier: 'active',
-      tierLabel: 'Aktif (OA)',
-      actionHint: 'Jaga ritme repeat order',
+      tierLabel: 'Aktif',
+      actionHint: 'Jaga agar rutin order lagi',
       accentHex: '#16A34A',
     };
   }
 
-  // For 12m policy, 4–11 months stays Slow / Pantau
+  // For 12m policy, 4–11 months stays Mulai Jarang Order
   if (policy === '12m') {
     return {
       idleMonths,
       thresholdMonths,
       tier: 'slow',
-      tierLabel: 'Slow / Pantau',
-      actionHint: isWholesale ? 'Pantau jadwal PO' : 'Cek sisa stok apotek',
+      tierLabel: 'Mulai Jarang Order',
+      actionHint: isWholesale ? 'Pantau jadwal order berikutnya' : 'Cek sisa stok apotek',
       accentHex: '#D97706',
     };
   }
 
-  // Beyond threshold -> Dormant requiring active reactivation
+  // Beyond threshold -> Lama Tak Order requiring follow-up
   if (idleMonths > thresholdMonths) {
     return {
       idleMonths,
       thresholdMonths,
       tier: 'dormant',
-      tierLabel: 'Dormant',
-      actionHint: isWholesale ? 'Prioritas follow-up grosir' : 'Hubungi reaktivasi order',
+      tierLabel: 'Lama Tak Order',
+      actionHint: isWholesale ? 'Segera hubungi grosir ini' : 'Ajak belanja lagi',
       accentHex: '#DC2626',
     };
   }
 
-  // Between 4 and threshold (e.g., 4–6 months for Apotek under Per Kanal or 6m policy)
+  // Between 4 and threshold (e.g., 4–6 months for Apotek under Per Jenis Toko or 6m policy)
   return {
     idleMonths,
     thresholdMonths,
     tier: 'slow',
-    tierLabel: 'Slow / Pantau',
+    tierLabel: 'Mulai Jarang Order',
     actionHint: 'Cek sisa stok apotek',
     accentHex: '#D97706',
   };

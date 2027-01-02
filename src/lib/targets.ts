@@ -349,3 +349,216 @@ export function computeTargetProgress(
     monthlySeries,
   };
 }
+
+export interface QuarterTargetMonthBreakdown {
+  bulanNo: number;
+  label: string;
+  actualKtn: number;
+  targetKtn: number;
+  gapKtn: number;
+  hasData: boolean;
+}
+
+export interface QuarterOption {
+  key: string; // e.g. "2026-Q4"
+  tahun: number;
+  quarter: 1 | 2 | 3 | 4;
+  label: string;
+}
+
+export interface QuarterTargetResult {
+  tahun: number;
+  quarter: 1 | 2 | 3 | 4;
+  label: string;
+  monthsLabel: string; // e.g. "Okt–Nov 2026"
+  fullQuarterMonthsLabel: string; // e.g. "Okt–Des 2026"
+  elapsedMonths: number;
+  totalQuarterMonths: number;
+  actualKtn: number;
+  qtdTargetKtn: number;
+  fullQuarterTargetKtn: number;
+  gapKtn: number;
+  fullGapKtn: number;
+  achievementPct: number | null;
+  fullAchievementPct: number | null;
+  status: 'tercapai' | 'hampir' | 'kurang' | 'menunggu';
+  months: QuarterTargetMonthBreakdown[];
+  availableQuarters: QuarterOption[];
+}
+
+const QUARTER_MONTH_NAMES: Record<number, string> = {
+  1: 'Jan',
+  2: 'Feb',
+  3: 'Mar',
+  4: 'Apr',
+  5: 'Mei',
+  6: 'Jun',
+  7: 'Jul',
+  8: 'Agu',
+  9: 'Sep',
+  10: 'Okt',
+  11: 'Nov',
+  12: 'Des',
+};
+
+function getQuarterFromMonth(monthNo: number): 1 | 2 | 3 | 4 {
+  return (Math.floor((Math.max(1, Math.min(12, monthNo)) - 1) / 3) + 1) as 1 | 2 | 3 | 4;
+}
+
+export function computeQuarterTargetProgress(
+  datasets: Record<PduId, PduDataset>,
+  targets: Record<PduId, number>,
+  selectedPdu: PduId | 'all',
+  selectedYear: number | 'all',
+  selectedMonth: number | 'all',
+  overrideQuarterKey?: string | null
+): QuarterTargetResult {
+  const scopedProfiles = PDU_PROFILES.filter(
+    (p) => selectedPdu === 'all' || p.id === selectedPdu
+  );
+
+  const monthlySellingIn = new Map<string, number>(); // key: `${yr}-${bulanNo}`
+  const quarterSet = new Map<string, QuarterOption>();
+  let latestYr = 2026;
+  let latestM = 1;
+  let foundAny = false;
+
+  for (const p of scopedProfiles) {
+    const d = datasets[p.id];
+    const pduYm = new Map<string, { yr: number; m: number; ktn: number }>();
+
+    if (d.sellingInMonthly && d.sellingInMonthly.length > 0) {
+      for (const s of d.sellingInMonthly) {
+        const yr = s.tahun || 2026;
+        if (selectedYear !== 'all' && yr !== selectedYear) continue;
+        const k = `${yr}-${s.bulanNo}`;
+        const prev = pduYm.get(k);
+        if (prev) prev.ktn += s.karton;
+        else pduYm.set(k, { yr, m: s.bulanNo, ktn: s.karton });
+      }
+    } else {
+      for (const row of d.monthly) {
+        if (row.sellingInKarton <= 0) continue;
+        const yr = row.tahun || 2026;
+        if (selectedYear !== 'all' && yr !== selectedYear) continue;
+        const k = `${yr}-${row.bulanNo}`;
+        pduYm.set(k, { yr, m: row.bulanNo, ktn: row.sellingInKarton });
+      }
+    }
+
+    for (const item of pduYm.values()) {
+      if (item.ktn <= 0) continue;
+      const k = `${item.yr}-${item.m}`;
+      monthlySellingIn.set(k, (monthlySellingIn.get(k) || 0) + item.ktn);
+
+      const q = getQuarterFromMonth(item.m);
+      const qKey = `${item.yr}-Q${q}`;
+      if (!quarterSet.has(qKey)) {
+        quarterSet.set(qKey, { key: qKey, tahun: item.yr, quarter: q, label: `Q${q} ${item.yr}` });
+      }
+      if (!foundAny || item.yr * 100 + item.m > latestYr * 100 + latestM) {
+        latestYr = item.yr;
+        latestM = item.m;
+        foundAny = true;
+      }
+    }
+  }
+
+  const availableQuarters = Array.from(quarterSet.values()).sort(
+    (a, b) => a.tahun * 10 + a.quarter - (b.tahun * 10 + b.quarter)
+  );
+
+  // Choose target quarter
+  let qYear = selectedYear !== 'all' ? selectedYear : latestYr;
+  let qNum: 1 | 2 | 3 | 4 =
+    selectedMonth !== 'all'
+      ? getQuarterFromMonth(selectedMonth)
+      : foundAny
+      ? getQuarterFromMonth(latestM)
+      : 4;
+
+  if (overrideQuarterKey && quarterSet.has(overrideQuarterKey)) {
+    const picked = quarterSet.get(overrideQuarterKey)!;
+    qYear = picked.tahun;
+    qNum = picked.quarter;
+  }
+
+  const qStart = (qNum - 1) * 3 + 1;
+  const qMonths = [qStart, qStart + 1, qStart + 2];
+
+  const totalMonthlyTarget = scopedProfiles.reduce(
+    (sum, p) => sum + (targets[p.id] ?? DEFAULT_MONTHLY_TARGETS_KTN[p.id]),
+    0
+  );
+
+  const months: QuarterTargetMonthBreakdown[] = qMonths.map((mNo) => {
+    const actual = Number((monthlySellingIn.get(`${qYear}-${mNo}`) || 0).toFixed(2));
+    const hasData = actual > 0;
+    return {
+      bulanNo: mNo,
+      label: QUARTER_MONTH_NAMES[mNo] || String(mNo),
+      actualKtn: actual,
+      targetKtn: Number(totalMonthlyTarget.toFixed(2)),
+      gapKtn: Number((actual - totalMonthlyTarget).toFixed(2)),
+      hasData,
+    };
+  });
+
+  const dataMonths = months.filter((m) => m.hasData);
+  const lastDataIdx = months.reduce((last, m, idx) => (m.hasData ? idx : last), -1);
+  const elapsedMonths = lastDataIdx >= 0 ? lastDataIdx + 1 : 0;
+  const hasQuarterData = dataMonths.length > 0;
+
+  const actualKtn = Number(months.reduce((sum, m) => sum + m.actualKtn, 0).toFixed(2));
+  const qtdTargetKtn = Number((totalMonthlyTarget * (elapsedMonths || 0)).toFixed(2));
+  const fullQuarterTargetKtn = Number((totalMonthlyTarget * 3).toFixed(2));
+  const gapKtn = hasQuarterData ? Number((actualKtn - qtdTargetKtn).toFixed(2)) : 0;
+  const fullGapKtn = hasQuarterData ? Number((actualKtn - fullQuarterTargetKtn).toFixed(2)) : 0;
+  const achievementPct =
+    hasQuarterData && qtdTargetKtn > 0
+      ? Number(((actualKtn / qtdTargetKtn) * 100).toFixed(1))
+      : null;
+  const fullAchievementPct =
+    hasQuarterData && fullQuarterTargetKtn > 0
+      ? Number(((actualKtn / fullQuarterTargetKtn) * 100).toFixed(1))
+      : null;
+
+  const status: QuarterTargetResult['status'] = !hasQuarterData
+    ? 'menunggu'
+    : (achievementPct ?? 0) >= 100
+    ? 'tercapai'
+    : (achievementPct ?? 0) >= 75
+    ? 'hampir'
+    : 'kurang';
+
+  const startLabel = QUARTER_MONTH_NAMES[qMonths[0]];
+  const endLabel = QUARTER_MONTH_NAMES[qMonths[2]];
+  const elapsedEndLabel = elapsedMonths > 0 ? QUARTER_MONTH_NAMES[qMonths[elapsedMonths - 1]] : endLabel;
+  const monthsLabel =
+    elapsedMonths === 1
+      ? `${startLabel} ${qYear}`
+      : elapsedMonths > 1
+      ? `${startLabel}–${elapsedEndLabel} ${qYear}`
+      : `${startLabel}–${endLabel} ${qYear}`;
+
+  return {
+    tahun: qYear,
+    quarter: qNum,
+    label: `Q${qNum} ${qYear}`,
+    monthsLabel,
+    fullQuarterMonthsLabel: `${startLabel}–${endLabel} ${qYear}`,
+    elapsedMonths,
+    totalQuarterMonths: 3,
+    actualKtn,
+    qtdTargetKtn,
+    fullQuarterTargetKtn,
+    gapKtn,
+    fullGapKtn,
+    achievementPct,
+    fullAchievementPct,
+    status,
+    months,
+    availableQuarters,
+  };
+}
+

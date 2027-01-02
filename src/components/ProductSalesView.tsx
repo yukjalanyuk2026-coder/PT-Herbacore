@@ -162,7 +162,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
       <div className="report-reveal flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-            Performa Produk & Salesman
+            Penjualan Produk &amp; Sales
           </h1>
           <p className="text-sm text-ink-muted mt-1">{activeCategoryDef.desc}</p>
         </div>
@@ -273,7 +273,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              Semua Grid
+              Tampilan Rata
             </button>
           </div>
         </div>
@@ -326,7 +326,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
           className="report-reveal report-card-3d bg-surface rounded-xl border border-hairline p-4"
           style={{ ['--reveal-delay' as string]: '120ms' }}
         >
-          <p className="text-xs text-ink-muted">Nilai Selling-In (Netto)</p>
+          <p className="text-xs text-ink-muted">Nilai Pembelian Distributor</p>
           <p className="stat-val-3d font-num text-2xl font-bold text-ink mt-1">
             {categorySummary.sellingInNetto > 0 ? (
               <AnimatedNumber value={categorySummary.sellingInNetto} formatter={(v) => fmtRupiahCompact(v)} />
@@ -335,7 +335,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
             )}
           </p>
           <p className="text-[11px] text-ink-muted mt-0.5">
-            {selectedCategory === 'all' ? 'Gabungan 9 SKU resmi' : `Khusus seri ${activeCategoryDef.label}`}
+            {selectedCategory === 'all' ? 'Gabungan 9 produk resmi' : `Khusus seri ${activeCategoryDef.label}`}
           </p>
         </div>
 
@@ -343,7 +343,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
           className="report-reveal report-card-3d bg-surface rounded-xl border border-hairline p-4"
           style={{ ['--reveal-delay' as string]: '180ms' }}
         >
-          <p className="text-xs text-ink-muted">SKU Andalan</p>
+          <p className="text-xs text-ink-muted">Produk Terlaris</p>
           <p className="stat-val-3d font-display text-lg font-bold text-ink mt-1 truncate">
             {categorySummary.topSku ? categorySummary.topSku.displayName : 'Belum tercatat'}
           </p>
@@ -453,7 +453,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
         >
           <div className="flex items-center gap-2 mb-1">
             <Award className="w-4 h-4 text-accent-text" />
-            <h2 className="font-display text-lg font-bold text-ink">Peringkat Salesman</h2>
+            <h2 className="font-display text-lg font-bold text-ink">Peringkat Sales</h2>
           </div>
           <p className="text-xs text-ink-muted mb-4">
             {selectedCategory === 'all'
@@ -628,7 +628,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
                               <h4 className="text-sm font-bold text-ink mt-1">{p.displayName}</h4>
                             </div>
                             <div className="text-right shrink-0">
-                              <p className="text-[10px] text-ink-muted">Isi / Ktn</p>
+                              <p className="text-[10px] text-ink-muted">Isi per Karton</p>
                               <p className="font-num text-sm font-bold text-ink">{p.isiKarton}</p>
                             </div>
                           </div>
@@ -697,7 +697,7 @@ export default function ProductSalesView({ metrics, unit }: ProductSalesViewProp
                       <h3 className="text-sm font-bold text-ink mt-1">{p.displayName}</h3>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-[10px] text-ink-muted">Isi / Ktn</p>
+                      <p className="text-[10px] text-ink-muted">Isi per Karton</p>
                       <p className="font-num text-sm font-bold text-ink">{p.isiKarton}</p>
                     </div>
                   </div>

@@ -1,6 +1,6 @@
 export type PduId = 'bina-mitra' | 'binaya' | 'bouty' | 'parama' | 'djs';
 
-export type NavTab = 'overview' | 'distributor' | 'wilayah' | 'stok' | 'outlet' | 'produk' | 'meta-ads';
+export type NavTab = 'overview' | 'distributor' | 'wilayah' | 'prioritas' | 'stok' | 'outlet' | 'produk' | 'meta-ads';
 
 export type DisplayUnit = 'pcs' | 'karton';
 
@@ -253,12 +253,29 @@ export interface DetectedPeriodItem {
   kind: 'tx' | 'stock' | 'selling-in';
 }
 
+export type SheetKind =
+  | 'selling-in'
+  | 'selling-out'
+  | 'stock'
+  | 'master-resmi'
+  | 'master-satuan'
+  | 'skipped';
+
+export interface SheetParseSummary {
+  sheetName: string;
+  kind: SheetKind;
+  rowsParsed: number;
+  pduHint?: PduId;
+  note?: string;
+}
+
 export interface UploadParseResult {
   fileName: string;
   detectedPdu: PduId | null;
   pduAutoMatched?: boolean;
   fileKind: 'pdu-sales-stock' | 'selling-in' | 'master-resmi' | 'master-satuan' | 'unknown';
   sheetsFound: string[];
+  sheetSummaries?: SheetParseSummary[];
   salesRowsParsed: number;
   stockRowsParsed: number;
   detectedPeriods?: DetectedPeriodItem[];
@@ -271,6 +288,24 @@ export interface UploadParseResult {
   resmiOutlets?: MasterOutletEntry[];
   masterProductUnits?: MasterProductUnitEntry[];
   multiPduSellingIn?: boolean;
+  multiPduTransactions?: boolean;
+  multiPduStock?: boolean;
+}
+
+export interface UploadedFileRecord {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  uploadedAt: string;
+  kind: 'pdu-sales-stock' | 'selling-in' | 'master-resmi' | 'master-satuan';
+  targetPdus: PduId[];
+  periods: string[];
+  salesRows: number;
+  stockRows: number;
+  sellingInRows: number;
+  masterRows: number;
+  sheetsSummary: string[];
+  hasFileBlob: boolean;
 }
 
 export interface BackupEnvelope {
